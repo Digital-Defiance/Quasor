@@ -147,6 +147,42 @@ mod tests {
         assert_eq!(decrypted, message);
     }
 
+    #[test]
+    fn avalanche_effect_test() {
+        let key = [0x42; 32];
+        let nonce = [0x24; 16];
+        let ad = b"";
+        let mut pt1 = vec![0x55; 512];
+        let mut pt2 = pt1.clone();
+        pt2[0] ^= 0x01; // Flip 1 bit
+
+        let (ct1, _) = encrypt(&key, &nonce, &pt1, ad);
+        let (ct2, _) = encrypt(&key, &nonce, &pt2, ad);
+
+        let differing_bits = ct1
+            .iter()
+            .zip(ct2.iter())
+            .map(|(a, b)| (a ^ b).count_ones())
+            .sum::<u32>();
+        let total_bits = ct1.len() as u32 * 8;
+
+        let percent_diff = differing_bits as f64 / total_bits as f64 * 100.0;
+        println!("Avalanche: {:.2}% bits differ", percent_diff);
+        assert!(percent_diff > 45.0); // should be ~50%
+    }
+
+    #[test]
+    fn test_same_input_different_nonce_gives_different_ct() {
+        let key = [0xAB; 32];
+        let msg = b"same";
+        let ad = b"";
+
+        let (ct1, _) = encrypt(&key, &[1u8; 16], msg, ad);
+        let (ct2, _) = encrypt(&key, &[2u8; 16], msg, ad);
+
+        assert_ne!(ct1, ct2, "Ciphertexts should differ with different nonces");
+    }
+
     proptest! {
         #[test]
         fn prop_encrypt_decrypt_roundtrip(
