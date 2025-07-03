@@ -3,6 +3,7 @@
 use crate::sponge::Sponge;
 use hmac::{Hmac, Mac};
 use sha2::Sha512;
+use hkdf::Hkdf;
 
 pub struct Quasor;
 
@@ -13,31 +14,40 @@ pub enum Error {
 
 type HmacSha512 = Hmac<Sha512>;
 
+// Helper function to perform key derivation
+fn derive_keys(master_key: &[u8]) -> ([u8; 32], [u8; 64]) {
+    let hk = Hkdf::<Sha512>::new(None, master_key);
+    let mut enc_key = [0u8; 32];
+    let mut auth_key = [0u8; 64]; // HMAC-SHA512 uses a 64-byte key
+
+    hk.expand(b"quasor-encryption", &mut enc_key).expect("32-byte expansion is fine");
+    hk.expand(b"quasor-authentication", &mut auth_key).expect("64-byte expansion is fine");
+    
+    (enc_key, auth_key)
+}
+
+
 /// Encrypts plaintext with key + nonce + optional associated data.
 pub fn encrypt(key: &[u8], nonce: &[u8], plaintext: &[u8], ad: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    // 1. Derive separate keys for encryption and authentication
+    let (enc_key, auth_key) = derive_keys(key);
+
     let mut sponge = Sponge::new();
-    sponge.absorb(key);
+    sponge.absorb(&enc_key); // Use the derived encryption key
     sponge.absorb(nonce);
     sponge.absorb(ad);
 
     let mut ciphertext = Vec::with_capacity(plaintext.len());
 
     for chunk in plaintext.chunks(32) {
-        // Corrected order of operations:
-        // 1. Squeeze the keystream from the current sponge state.
         let keystream = sponge.squeeze(chunk.len());
-
-        // 2. Create the ciphertext chunk by XORing the plaintext with the keystream.
         let ciphertext_chunk: Vec<u8> = chunk.iter().zip(keystream).map(|(p, k)| p ^ k).collect();
-
-        // 3. Absorb the original plaintext chunk to update the sponge state for the next iteration.
-        //    This now matches the order in the decrypt function.
-        sponge.absorb(chunk);
-
+        sponge.absorb(chunk); 
         ciphertext.extend(ciphertext_chunk);
     }
 
-    let mut mac = HmacSha512::new_from_slice(key).unwrap();
+    // 2. Use the derived authentication key for HMAC
+    let mut mac = HmacSha512::new_from_slice(&auth_key).unwrap();
     mac.update(nonce);
     mac.update(ad);
     mac.update(&ciphertext);
@@ -53,7 +63,11 @@ pub fn decrypt(
     ad: &[u8],
     tag: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    let mut mac = HmacSha512::new_from_slice(key).unwrap();
+    // 1. Derive keys in the exact same way
+    let (enc_key, auth_key) = derive_keys(key);
+
+    // 2. Use the derived authentication key to verify the tag
+    let mut mac = HmacSha512::new_from_slice(&auth_key).unwrap();
     mac.update(nonce);
     mac.update(ad);
     mac.update(ciphertext);
@@ -63,8 +77,9 @@ pub fn decrypt(
         return Err(Error::InvalidTag);
     }
 
+    // 3. Use the derived encryption key for decryption
     let mut sponge = Sponge::new();
-    sponge.absorb(key);
+    sponge.absorb(&enc_key);
     sponge.absorb(nonce);
     sponge.absorb(ad);
 
@@ -73,7 +88,7 @@ pub fn decrypt(
     for chunk in ciphertext.chunks(32) {
         let keystream = sponge.squeeze(chunk.len());
         let decrypted_chunk: Vec<u8> = chunk.iter().zip(keystream).map(|(a, b)| a ^ b).collect();
-        sponge.absorb(&decrypted_chunk); // absorb decrypted
+        sponge.absorb(&decrypted_chunk);
         plaintext.extend(decrypted_chunk);
     }
 
