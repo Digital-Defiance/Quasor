@@ -1,0 +1,23 @@
+[package]
+name = "quasor"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "quasor-repl"
+path = "src/main.rs"
+
+[dependencies]
+sha3 = "0.10"
+hmac = "0.12"
+sha2 = "0.10"
+
+[dev-dependencies]
+criterion = "0.5"
+rand = "0.8"
+hex = "0.4"
+proptest = "0.9.6"
+
