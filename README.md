@@ -65,9 +65,9 @@ fn main() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), plaintext);
 }
-5. Building and TestingThe project is a standard Cargo package.# Run all fast unit and integration tests
-cargo test
+```
+## 5. Building and TestingThe project is a standard Cargo package.
 
-# Run the slow, exhaustive property-based tests (requires patience)
-cargo test -- --ignored
+### Run all unit and integration tests
+cargo test
 
