@@ -1,47 +1,73 @@
-**🌌 Quasor: Post-Quantum Authenticated Encryption with a Sponge-Based Cipher**
+# Quasor: A High-Security AEAD
 
-Quasor is an experimental symmetric encryption algorithm written in Rust that combines a SHAKE256-based sponge construction with HMAC-SHA512 authentication. Designed with post-quantum resistance in mind, it offers authenticated encryption suitable for future-resilient systems. Quasor prioritizes clarity, correctness, and cryptographic hygiene.
+**Version 6.0**
 
-🔐 **Features:**
+[![Rust](https://github.com/JessicaMulein/Quasor/actions/workflows/rust.yml/badge.svg)](https://github.com/JessicaMulein/Quasor/actions/workflows/rust.yml)
 
-- 256-bit key, 128-bit nonce
-- Authenticated encryption using HMAC-SHA512
-- Sponge-based keystream using SHAKE256 (XOF)
-- Designed for post-quantum resilience
-- Written in safe, idiomatic Rust
-- Unit tested and benchmarked with Criterion
+## 1. Overview
 
-⚠️ **Warning:** Quasor is a research-grade cipher. It has not been formally peer-reviewed or vetted by cryptographers. Use it for experimentation, education, or prototyping — not in production.
+Quasor is an experimental, high-security Authenticated Encryption with Associated Data (AEAD) scheme implemented in Rust. It is designed for modern applications where robustness, defense-in-depth, and resistance to common implementation pitfalls are critical.
 
-- The main advantages of Quasor stem from its **conservative, defense-in-depth approach to post-quantum security**.
+The construction is based on a **duplex sponge** using **SHAKE256**, providing a strong foundation for post-quantum security. It is augmented with several advanced features not commonly found in standard AEADs like AES-GCM.
 
-  ### 1. Superior Post-Quantum Security Posture
+**⚠️ Warning:** Quasor is a research-grade cipher. It has not undergone formal, third-party cryptographic review. It should be used for experimental, educational, or research purposes, not for production systems handling sensitive data.
 
-  While AES-256 is considered resistant to quantum attacks on its key (due to the 256-bit key size), the overall AEAD construction can have other weaknesses. Quasor is designed from the ground up with post-quantum threats in mind.
+## 2. Core Features
 
-  - **Large Internal State:** Quasor's encryption engine, SHAKE256, has a massive 1600-bit internal state. This provides a very large security margin against future analytical attacks, including those that might be developed for quantum computers. Algorithms with smaller states can be more fragile.
-  - **Hash-Based Design:** The cryptographic community generally has high confidence in the post-quantum security of hash-based constructions like sponges. They are believed to be more resilient than algorithms that rely on the algebraic structure of block ciphers or number theory.
+* **Post-Quantum Resistance**: The core cipher uses a SHAKE256 sponge, which is built on a 1600-bit permutation. The large internal state provides a high security margin against both classical and quantum cryptanalysis, including attacks like Grover's algorithm.
+* **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism using a keyed BLAKE3 hash. The nonce is derived deterministically from the message and associated data. This prevents catastrophic failure in the event of accidental nonce reuse, a common and critical vulnerability in other AEADs.
+* **Forward Secrecy & Key Erasure**: An automatic **rekeying** mechanism is integrated into the duplexing process. After every 1 MiB of data, the sponge's internal state is used to generate a new key, and the old key material is cryptographically erased. This ensures that a single state compromise does not reveal past messages.
+* **Memory-Hard Key Derivation**: Uses **Argon2id** with its recommended secure defaults to derive the master encryption key from a user-provided password. This provides strong protection against offline brute-force and dictionary attacks.
+* **Secure Memory Management**: The implementation uses the `zeroize` crate to securely overwrite sensitive key material in memory as soon as it goes out of scope.
 
-  ### 2. Defense-in-Depth through Primitive Diversity
+## 3. Cryptographic Construction
 
-  This is perhaps Quasor's most compelling and unique advantage over monolithic designs like AES-GCM.
+Quasor is a stateful AEAD built on the following primitives:
 
-  - **AES-GCM:** Relies entirely on one primitive: the AES block cipher. If a critical vulnerability were ever discovered in AES, the entire scheme would be broken—both confidentiality and integrity would fail.
-  - **Quasor:** Deliberately uses primitives from two different, standardized cryptographic families:
-    - **Encryption:** **SHAKE256** (from the **SHA-3** family)
-    - **Authentication:** **HMAC-SHA-512** (from the **SHA-2** family)
+| Role | Primitive | Rationale |
+| :--- | :--- | :--- |
+| **Password Hashing** | Argon2id | Memory-hard KDF to protect user passwords. |
+| **Nonce Derivation (SIV)** | BLAKE3 (Keyed) | Extremely fast, parallelizable hash for deriving a unique nonce from message content. |
+| **Core Cipher** | SHAKE256 Duplex | A single, elegant primitive for providing both confidentiality and authentication. |
 
-  This provides a powerful safety net. If a major break were to occur in the SHA-2 family, Quasor's confidentiality would remain secure. If a break were found in SHA-3, its authentication would remain secure. This separation makes the algorithm much more resilient to unforeseen advances in cryptanalysis.
+The high-level process is as follows:
+1.  A master key `K` is derived from a password and salt using **Argon2id**.
+2.  A nonce `N` is derived via `N = BLAKE3(K, AD || Plaintext)`.
+3.  A SHAKE256 sponge is initialized by absorbing `K`, `N`, and `AD`.
+4.  The plaintext is processed sequentially, duplexing with the sponge to produce ciphertext. The sponge is automatically re-keyed every 1 MiB.
+5.  A final authentication tag `T` is squeezed from the sponge's state.
 
-  ### 3. Simplicity of Composition
+For a complete technical description, see the [**SPEC.md**](SPEC.md) file.
 
-  While the internal mathematics of SHAKE256 are complex, the Quasor scheme itself is a straightforward composition of three well-understood, industry-standard building blocks: **HKDF -> SHAKE -> HMAC**. This makes the high-level design easier to analyze and verify for correctness compared to a completely new algorithm with novel moving parts.
+## 4. Usage Example
 
-  ### What are the Trade-Offs?
+```rust
+use quasor::Quasor;
 
-  The primary trade-off is **performance**.
+fn main() {
+    // 1. Derive the master key from a password and a unique salt.
+    // This is intentionally slow.
+    let quasor = Quasor::new(b"a_very_strong_password", b"a_unique_salt_for_this_user").unwrap();
 
-  - **AES-GCM** is extremely fast on most modern hardware because of dedicated CPU instructions (AES-NI).
-  - **Quasor**, being a software-based composition of hash functions, will almost certainly be slower than a hardware-accelerated AES-GCM implementation.
+    let plaintext = b"This data is highly confidential.";
+    let associated_data = b"message_id:12345";
 
-  In summary, Quasor's advantages are not in speed, but in its **robust, forward-looking security design**. It prioritizes resilience, especially against future threats, by building a "firewall" between its encryption and authentication primitives—a feature that standard algorithms like AES-GCM lack.
+    // 2. Encrypt the data.
+    // The nonce is derived internally and returned.
+    let (ciphertext, tag, nonce) = quasor.encrypt(plaintext, associated_data);
+
+    // 3. Store the ciphertext, tag, and nonce together.
+    // ...
+
+    // 4. Decrypt the data.
+    let result = quasor.decrypt(&nonce, &ciphertext, associated_data, &tag);
+
+    assert!(result.is_ok());
+    assert_eq!(result.unwrap(), plaintext);
+}
+5. Building and TestingThe project is a standard Cargo package.# Run all fast unit and integration tests
+cargo test
+
+# Run the slow, exhaustive property-based tests (requires patience)
+cargo test -- --ignored
+
