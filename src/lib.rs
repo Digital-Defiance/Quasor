@@ -3,5 +3,5 @@
 mod quasor;
 mod sponge;
 
-// FIX: Removed the unnecessary 'Quasor' struct from the public API.
-pub use quasor::{decrypt, encrypt, Error};
+// The public API is now based on the Quasor struct.
+pub use quasor::{Error, Quasor};

@@ -1,24 +1,78 @@
+use quasor::{Error, Quasor};
+// FIX: Add the 'use hex;' statement to bring the crate into scope.
+use hex;
+
 fn main() {
-    let key = [0u8; 32];
-    // The nonce is no longer created manually.
-    // let nonce = [1u8; 16];
-    let plaintext = b"Post-quantum secure message";
-    let associated_data = b"header";
+    println!("Quasor REPL: A simple demonstration.");
 
-    // FIX: The encrypt function no longer takes a nonce.
-    // It now returns the ciphertext, tag, AND the derived nonce.
-    let (ciphertext, tag, nonce) = quasor::encrypt(&key, plaintext, associated_data);
+    // In a real application, the password would come from user input
+    // and the salt would be a unique, randomly generated value stored with the password hash.
+    let password = b"a_very_strong_and_secret_password";
+    let salt = b"a_unique_salt_for_each_user";
 
-    // The decrypt function still needs the nonce to verify the message.
-    let result = quasor::decrypt(&key, &nonce, &ciphertext, associated_data, &tag);
+    println!("Deriving key from password using Argon2 (this is intentionally slow)...");
+
+    // 1. Create a Quasor instance. This derives the master key using Argon2.
+    let quasor = match Quasor::new(password, salt) {
+        Ok(q) => q,
+        Err(e) => {
+            println!("Fatal error during key derivation: {:?}", e);
+            return;
+        }
+    };
+
+    println!("Key derivation complete.");
+
+    let plaintext =
+        b"This is a top-secret message that demonstrates all of Quasor's advanced features.";
+    let associated_data = b"metadata-timestamp-2025-07-04";
+
+    println!(
+        "\nOriginal Plaintext: {}",
+        String::from_utf8_lossy(plaintext)
+    );
+    println!(
+        "Associated Data: {}",
+        String::from_utf8_lossy(associated_data)
+    );
+
+    // 2. Encrypt the data using the instance.
+    // The nonce is now derived internally and returned to us.
+    let (ciphertext, tag, nonce) = quasor.encrypt(plaintext, associated_data);
+
+    println!("\n--- Encryption Output ---");
+    println!("Ciphertext (hex): {}", hex::encode(&ciphertext));
+    println!("Nonce (hex):      {}", hex::encode(&nonce));
+    println!("Tag (hex):        {}", hex::encode(&tag));
+
+    // 3. Decrypt the data using the instance and the returned values.
+    println!("\n--- Decryption Attempt ---");
+    let result = quasor.decrypt(&nonce, &ciphertext, associated_data, &tag);
 
     match result {
         Ok(decrypted) => {
-            // For printing, we'll try to convert to a string, but fall back to bytes if it's not valid UTF-8
-            let output =
-                String::from_utf8(decrypted).unwrap_or_else(|e| format!("<invalid utf8: {}>", e));
-            println!("Decrypted: {}", output);
+            println!(
+                "Success! Decrypted Plaintext: {}",
+                String::from_utf8_lossy(&decrypted)
+            );
+            assert_eq!(decrypted, plaintext);
         }
-        Err(_) => println!("Decryption failed!"),
+        Err(e) => println!("Decryption failed with error: {:?}", e),
+    }
+
+    // --- Tampering Demonstration ---
+    println!("\n--- Tampering Demonstration ---");
+    let mut tampered_ciphertext = ciphertext.clone();
+    if !tampered_ciphertext.is_empty() {
+        tampered_ciphertext[0] ^= 0xFF; // Flip a bit
+    }
+
+    println!("Attempting to decrypt tampered ciphertext...");
+    let tampered_result = quasor.decrypt(&nonce, &tampered_ciphertext, associated_data, &tag);
+
+    match tampered_result {
+        Ok(_) => println!("Error: Tampered data was decrypted successfully!"),
+        Err(Error::InvalidTag) => println!("Success: Tampering correctly detected (InvalidTag)."),
+        Err(e) => println!("An unexpected error occurred: {:?}", e),
     }
 }

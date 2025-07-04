@@ -1,133 +1,107 @@
-# Quasor: An AEAD with Forward Secrecy and Nonce-Misuse Resistance
+- # Quasor: A High-Security AEAD
 
-**Version 5.0**
+  **Version 6.0**
 
-## 1. Introduction and Goals
+  ## 1. Introduction and Goals
 
-Quasor is an Authenticated Encryption with Associated Data (AEAD) scheme designed for high security in modern applications. It is built on a **Duplex Sponge construction** using SHAKE256 and incorporates advanced features to provide robust protection against common implementation errors and sophisticated attacks.
+  Quasor is a high-security Authenticated Encryption with Associated Data (AEAD) scheme designed for modern applications where robustness and defense-in-depth are paramount. It is built on a **Duplex Sponge construction** using SHAKE256 and incorporates several advanced features to provide strong protection against both implementation errors and sophisticated attacks.
 
-The primary design goals are:
+  The primary design goals achieved in this version are:
 
-- **256-bit Security**: Provides a high security level against all known classical and quantum attacks.
-- **Post-Quantum Resistance**: The sponge's large internal state (1600 bits) offers a higher security margin against quantum search algorithms than traditional block ciphers.
-- **Nonce-Misuse Resistance**: Implements a Synthetic Initialization Vector (SIV) mechanism to prevent catastrophic failure in the event of accidental nonce reuse.
-- **Forward Secrecy**: Integrates an automatic rekeying mechanism to ensure that a compromised key cannot be used to decrypt past messages.
-- **Simplicity**: The core logic is built on a single, well-understood cryptographic primitive (SHAKE256), making it easier to analyze and verify.
+  - **Post-Quantum Resistance**: The underlying sponge construction uses a 1600-bit permutation, offering a high security margin against quantum attacks.
+  - **Password-Based Key Derivation**: Uses the memory-hard **Argon2id** function to protect against brute-force attacks on user-provided passwords.
+  - **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism, which prevents catastrophic key-reuse failures in the event of a nonce collision.
+  - **Forward Secrecy**: Integrates an **automatic rekeying** mechanism to ensure that a compromised key cannot be used to decrypt past messages.
+  - **Secure Memory Management**: Employs mechanisms to securely zero out sensitive key material in memory when it is no longer needed.
 
-## 2. Cryptographic Primitives
+  ## 2. Cryptographic Primitives
 
-- **Sponge / Extendable-Output Function (XOF)**: **SHAKE256** (from the SHA-3 family).
-- **Keyed Hash Function**: **BLAKE3** (used for nonce derivation).
+  - **Sponge / Extendable-Output Function (XOF)**: **SHAKE256** (from the SHA-3 family).
+  - **Keyed Hash / Nonce Derivation**: **BLAKE3** (parallelized for performance).
+  - **Password-Based Key Derivation Function (KDF)**: **Argon2id** (memory-hard).
 
-## 3. Parameters
+  ## 3. Key Derivation Process
 
-| **Component**            | **Value**               | **Description**                                                   |
-| ------------------------ | ----------------------- | ----------------------------------------------------------------- |
-| Master Key (`K`)         | 256 bits (32 bytes)     | The primary secret key provided by the user.                      |
-| Nonce (`N`)              | 128 bits (16 bytes)     | A Synthetic Initialization Vector (SIV) derived from the message. |
-| Authentication Tag (`T`) | 256 bits (32 bytes)     | The output of the sponge, used to verify integrity.               |
-| Plaintext / Ciphertext   | Variable length         | The message to be encrypted or decrypted.                         |
-| Associated Data (`A`)    | Variable length         | Metadata that is authenticated but not encrypted.                 |
-| Rekeying Interval        | 1 MiB (1,048,576 bytes) | The amount of data processed before the internal key is updated.  |
+  The master key `K` for the cipher is derived from a user-provided password and a unique salt using Argon2id.
 
-## 4. Encryption Process
+  1. **Inputs**: A user `password` (variable length) and a unique `salt` (minimum 8 bytes).
+  2. **Hashing**: The `Argon2id` function is called with its default secure parameters (as of v0.5) to produce a 32-byte (256-bit) master key `K`.
+  3. **Security**: This process is intentionally slow and memory-intensive to make offline brute-force and dictionary attacks computationally infeasible.
 
-**Inputs**:
+  ## 4. Encryption Process
 
-- Master Key `K` (32 bytes)
-- Plaintext `P`
-- Associated Data `A`
+  **Inputs**:
 
-**Procedure**:
+  - A `Quasor` instance containing the master key `K`.
+  - Plaintext `P`.
+  - Associated Data `A`.
 
-1. Nonce Derivation (SIV):
+  **Procedure**:
 
-   a. Derive a 128-bit nonce N by computing the keyed hash of the associated data and the plaintext: N = BLAKE3(key=K, input=A || P). This makes the nonce deterministic and unique to the message content.
+  1. Nonce Derivation (SIV):
 
-2. Initialization:
+     a. A 128-bit nonce N is derived by computing the keyed hash of the associated data and the plaintext: N = BLAKE3(key=K, input=A || P).
 
-   a. Initialize a new SHAKE256 sponge instance.
+     b. For large inputs, this hashing process is automatically parallelized using Rayon for high performance.
 
-   b. Absorb the key K, followed by the derived nonce N.
+  2. Initialization:
 
-   c. Absorb the associated data A.
+     a. A new SHAKE256 sponge instance is initialized.
 
-3. Encryption, Duplexing, and Rekeying:
+     b. The master key K, the derived nonce N, and the associated data A are absorbed into the sponge.
 
-   a. Process the plaintext P in large chunks of REKEY_INTERVAL size.
+  3. Encryption, Duplexing, and Rekeying:
 
-   b. For each large chunk, process it in smaller blocks:
+     a. The plaintext P is processed sequentially in chunks of REKEY_INTERVAL size (1 MiB).
 
-   i. Squeeze a keystream block S_i from the sponge.
+     b. For each block within a chunk, a keystream is squeezed from the sponge and XORed with the plaintext to produce ciphertext. The original plaintext block is then absorbed back into the sponge.
 
-   ii. Compute the ciphertext block C_i = P_i XOR S_i.
+     c. After each 1 MiB chunk is processed (except the last), a rekeying step is performed: 32 bytes are squeezed from the sponge to form an ephemeral key, which is then immediately absorbed back into the state. This provides forward secrecy.
 
-   iii. Absorb the original plaintext block P_i back into the sponge's state.
+  4. Tag Generation:
 
-   c. After each REKEY_INTERVAL chunk is processed, perform a rekeying step:
+     a. After all plaintext is processed, a 32-byte authentication tag T is squeezed from the sponge's final state.
 
-   i. Squeeze 32 bytes from the sponge to create a new, ephemeral key K_next.
+  **Outputs**:
 
-   ii. Absorb K_next back into the sponge. This updates the internal state, providing forward secrecy.
+  - Ciphertext `C`
+  - Authentication Tag `T`
+  - Derived Nonce `N` (must be stored with the ciphertext)
 
-4. Tag Generation:
+  ## 5. Decryption Process
 
-   a. After all plaintext has been processed, squeeze a 32-byte (256-bit) authentication tag T from the sponge's final state.
+  **Inputs**:
 
-**Outputs**:
+  - A `Quasor` instance containing the master key `K`.
+  - Nonce `N` (16 bytes).
+  - Ciphertext `C`.
+  - Associated Data `A`.
+  - Authentication Tag `T`.
 
-- Ciphertext `C`
-- Authentication Tag `T`
-- Derived Nonce `N` (must be stored with the ciphertext)
+  **Procedure**:
 
-## 5. Decryption Process
+  1. **Initialization & Decryption**: The decryption process mirrors the encryption process exactly: the sponge is initialized with `K`, `N`, and `A`, and the ciphertext is processed sequentially to reconstruct the plaintext, with identical rekeying steps performed along the way.
 
-**Inputs**:
+  2. Tag Verification:
 
-- Master Key `K` (32 bytes)
-- Nonce `N` (16 bytes)
-- Ciphertext `C`
-- Associated Data `A`
-- Authentication Tag `T`
+     a. After all ciphertext is processed, an expected tag T' is squeezed from the sponge's final state.
 
-**Procedure**:
+     b. The received tag T is compared to T' in constant time. If they do not match, the process aborts, and an error is returned.
 
-1. Initialization:
+  3. Nonce Verification:
 
-   a. Initialize a new SHAKE256 sponge instance.
+     a. If the tag is valid, the SIV nonce is re-derived using the newly decrypted plaintext: N' = BLAKE3(key=K, input=A || P).
 
-   b. Absorb the key K, the received nonce N, and the associated data A.
+     b. This re-derived nonce N' is compared to the received nonce N. If they do not match, the process aborts, and an error is returned.
 
-2. Decryption, Duplexing, and Rekeying:
+  **Output**:
 
-   a. Process the ciphertext C in REKEY_INTERVAL chunks, mirroring the encryption process.
+  - Plaintext `P` (on success) or an authentication error.
 
-   b. For each block C_i, squeeze a keystream block S_i and compute the plaintext block P_i = C_i XOR S_i.
+  ## 6. Design Rationale and Security Considerations
 
-   c. Absorb the newly decrypted plaintext block P_i back into the sponge.
-
-   d. After each REKEY_INTERVAL chunk, perform the same rekeying step as in encryption by squeezing and re-absorbing a new key.
-
-3. Tag Verification:
-
-   a. After all ciphertext has been processed, squeeze a 32-byte expected tag T' from the sponge's final state.
-
-   b. In constant time, compare the received tag T with the computed tag T'. If they do not match, ABORT and return an authentication failure.
-
-4. Nonce Verification:
-
-   a. Using the now-decrypted plaintext P, re-derive the nonce: N' = BLAKE3(key=K, input=A || P).
-
-   b. Compare the received nonce N with the re-derived nonce N'. If they do not match, ABORT and return an authentication failure. This final check ensures the integrity of the entire message.
-
-**Output**:
-
-- Plaintext `P` (on success) or an authentication error.
-
-## 6. Design Rationale
-
-This version of Quasor is built on several key principles to provide a high level of security and usability.
-
-- **Duplex Sponge Construction**: This is an elegant way to build an AEAD cipher. By absorbing inputs and squeezing outputs in an alternating sequence, the sponge's internal state evolves in a way that is dependent on the entire history of the conversation (key, nonce, AD, and plaintext). This tightly binds the confidentiality and authentication of the message into a single, efficient process.
-- **Nonce-Misuse Resistance (SIV)**: The most common and catastrophic failure mode for many AEADs is _nonce reuse_. By deriving the nonce deterministically from the message content using a fast, keyed hash function (`BLAKE3`), Quasor becomes a Synthetic Initialization Vector (SIV) cipher. This means that accidentally encrypting the same message twice will always produce the exact same ciphertext, tag, and nonce. While this reveals that the same message was sent twice, it does **not** lead to a complete break of confidentiality and integrity, making the cipher much safer for developers.
-- **Forward Secrecy (Rekeying)**: By periodically squeezing a new key from the sponge's state and absorbing it, we effectively "fork" the cryptographic session. The old key is never stored and cannot be recovered from the new state. This means that if an attacker compromises the system's memory and extracts the current internal state of the cipher, they can only decrypt _future_ messages. All data encrypted prior to the last rekeying event remains secure. This is a powerful feature that is not present in many standard ciphers.
+  - **Sequential Duplexing**: The core encryption/decryption loop is intentionally sequential. While parallelizing this step is possible in some sponge modes, it would break the specific duplex construction used here, which relies on a sequential state to ensure security. The performance gain was not worth the security trade-off. Parallelism is safely used in the SIV nonce derivation step, where it provides a significant speedup for large messages without compromising the core cipher.
+  - **Memory-Hard KDF**: Using Argon2id makes Quasor highly resistant to password cracking attempts. It is the recommended choice for any application where the encryption key is derived from a user-provided password.
+  - **Nonce-Misuse Resistance (SIV)**: By deriving the nonce from the message content, Quasor prevents the catastrophic key-reuse vulnerabilities that plague many other AEADs. If a user accidentally encrypts the same message twice, the same nonce will be generated, resulting in the same ciphertext. This reveals that a message was repeated but does **not** compromise the security of other messages.
+  - **Forward Secrecy (Rekeying)**: The automatic rekeying mechanism ensures that a compromise of the cipher's state at any given time does not compromise previously encrypted data. This makes Quasor suitable for long-lived, secure communication sessions.
+  - **Secure Memory**: The `Quasor` struct and its internal states are designed to use the `zeroize` crate, which securely overwrites sensitive key material in memory as soon as it goes out of scope, protecting against certain types of memory-scraping attacks.
