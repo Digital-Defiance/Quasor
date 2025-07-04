@@ -7,6 +7,7 @@ mod tests {
     use rand::{RngCore, SeedableRng};
 
     const REKEY_INTERVAL: usize = 1024 * 1024;
+    const PARALLEL_CHUNK_SIZE: usize = 1024 * 256;
 
     // Configuration for proptest to silence warnings
     fn proptest_config() -> Config {
@@ -20,7 +21,6 @@ mod tests {
 
     #[test]
     fn test_encrypt_decrypt_success() {
-        // Use the standard, slow new() for a single unit test to ensure it works.
         let quasor = Quasor::new(b"password", b"a_secure_salt").unwrap();
         let plaintext = b"Hello, post-quantum world!";
         let ad = b"extra data";
@@ -64,9 +64,10 @@ mod tests {
     }
 
     #[test]
-    fn test_long_message_with_rekeying() {
+    fn test_long_message_with_rekeying_and_parallelism() {
         let quasor = Quasor::new(b"long_password", b"long_salt_1234567").unwrap();
-        let mut message = vec![0u8; REKEY_INTERVAL + 1];
+        // Large enough to trigger both parallelism and rekeying
+        let mut message = vec![0u8; REKEY_INTERVAL + PARALLEL_CHUNK_SIZE];
         let mut rng = StdRng::from_seed([99; 32]);
         rng.fill_bytes(&mut message);
         let ad = b"long_ad";
@@ -149,6 +150,22 @@ mod tests {
     }
 
     #[test]
+    fn test_siv_unambiguous_serialization() {
+        let quasor = Quasor::new(b"siv_ambiguity_pass", b"siv_ambiguity_salt").unwrap();
+
+        // (AD="A", M="B")
+        let (_, _, nonce1) = quasor.encrypt(b"B", b"A");
+
+        // (AD="AB", M="")
+        let (_, _, nonce2) = quasor.encrypt(b"", b"AB");
+
+        assert_ne!(
+            nonce1, nonce2,
+            "SIV serialization is ambiguous and allows collisions"
+        );
+    }
+
+    #[test]
     fn avalanche_effect_test() {
         let quasor = Quasor::new(b"avalanche_key_pass", b"avalanche_salt_long").unwrap();
         let mut message = vec![0u8; 512];
@@ -157,7 +174,10 @@ mod tests {
         let mut rng = StdRng::from_seed([42; 32]);
         rng.fill_bytes(&mut message);
 
+        // Encrypt the original message
         let (ct1, _, _) = quasor.encrypt(&message, ad);
+
+        // Flip one bit in the message and re-encrypt
         let mut message2 = message.clone();
         message2[0] ^= 0x01;
         let (ct2, _, _) = quasor.encrypt(&message2, ad);

@@ -70,15 +70,22 @@ impl Quasor {
         Ok(plaintext)
     }
 
-    /// Derives a nonce from the key and message content (SIV).
+    /// Derives a nonce from the key and message content using a secure,
+    /// length-prefixed serialization to prevent ambiguity.
     fn derive_nonce(&self, plaintext: &[u8], ad: &[u8]) -> [u8; 16] {
         let mut hasher = blake3::Hasher::new_keyed(&self.master_key);
+
+        // Use unambiguous, length-prefixed serialization
+        hasher.update(&(ad.len() as u64).to_le_bytes());
         hasher.update(ad);
+        hasher.update(&(plaintext.len() as u64).to_le_bytes());
+
         if plaintext.len() > PARALLEL_THRESHOLD {
             hasher.update_rayon(plaintext);
         } else {
             hasher.update(plaintext);
         }
+
         let mut output = [0u8; 16];
         let mut output_reader = hasher.finalize_xof();
         output_reader.fill(&mut output);
