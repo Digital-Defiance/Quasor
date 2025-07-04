@@ -11,14 +11,10 @@ name = "quasor-repl"
 path = "src/main.rs"
 
 [dependencies]
-sha3 = "0.10"
-hmac = "0.12"
-sha2 = "0.10"
-hkdf = "0.12"
+tiny-keccak = { version = "2.0.2", features = ["shake"] }
 
 [dev-dependencies]
 criterion = "0.5"
-rand = "0.8"
+rand = "0.7"
 hex = "0.4"
 proptest = "0.9.6"
-

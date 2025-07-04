@@ -1,7 +1,7 @@
 // src/lib.rs
 
-mod sponge;
 mod quasor;
+mod sponge;
 
-pub use quasor::{Quasor, encrypt, decrypt, Error};
-
+// FIX: Removed the unnecessary 'Quasor' struct from the public API.
+pub use quasor::{decrypt, encrypt, Error};

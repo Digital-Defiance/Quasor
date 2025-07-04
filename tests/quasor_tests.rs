@@ -1,8 +1,22 @@
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use proptest::test_runner::{Config, FileFailurePersistence};
     use quasor::{decrypt, encrypt};
+    use rand::rngs::StdRng; // A deterministic RNG for tests
+    use rand::{RngCore, SeedableRng}; // Import RngCore for fill_bytes
     use std::collections::HashSet;
+
+    fn proptest_config() -> Config {
+        Config {
+            // FIX: Use the 'Direct' variant to specify a single file for all regressions.
+            // This avoids the path separator issue completely.
+            failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
+                "target/proptest-regressions.txt",
+            ))),
+            ..Config::default()
+        }
+    }
 
     #[test]
     fn test_encrypt_decrypt_success() {
@@ -12,10 +26,10 @@ mod tests {
         let ad = b"extra data";
 
         let (ciphertext, tag) = encrypt(&key, &nonce, plaintext, ad);
-        let decrypted =
-            decrypt(&key, &nonce, &ciphertext, ad, &tag).expect("decryption should succeed");
+        let result = decrypt(&key, &nonce, &ciphertext, ad, &tag);
 
-        assert_eq!(decrypted, plaintext);
+        assert!(result.is_ok(), "Decryption should succeed");
+        assert_eq!(result.unwrap(), plaintext);
     }
 
     #[test]
@@ -26,10 +40,10 @@ mod tests {
         let ad = b"headers";
 
         let (ciphertext, mut tag) = encrypt(&key, &nonce, plaintext, ad);
-        tag[0] ^= 0xFF; // corrupt the tag
+        tag[0] ^= 0xFF; // Corrupt the tag
 
         let result = decrypt(&key, &nonce, &ciphertext, ad, &tag);
-        assert!(result.is_err(), "decryption should fail with wrong tag");
+        assert!(result.is_err(), "Decryption should fail with a wrong tag");
     }
 
     #[test]
@@ -51,9 +65,9 @@ mod tests {
         let msg = b"critical message";
         let ad = b"AD";
 
-        let mut key1 = [0u8; 32];
+        let key1 = [0u8; 32];
         let mut key2 = [0u8; 32];
-        key2[0] = 1; // slightly different
+        key2[0] = 1; // Slightly different
 
         let nonce1 = [0xAA; 16];
         let nonce2 = [0xBB; 16];
@@ -76,7 +90,9 @@ mod tests {
         let ad = b"flip-meta";
 
         let (mut ct, tag) = encrypt(&key, &nonce, msg, ad);
-        ct[3] ^= 0xFF; // flip a bit
+        if !ct.is_empty() {
+            ct[0] ^= 0xFF; // Flip a bit
+        }
 
         let result = decrypt(&key, &nonce, &ct, ad, &tag);
         assert!(result.is_err(), "Bit-flipped ciphertext should not decrypt");
@@ -109,7 +125,6 @@ mod tests {
         for i in 0..100u8 {
             let mut nonce = [0u8; 16];
             nonce[0] = i;
-
             let (ct, _) = encrypt(&key, &nonce, message, ad);
             assert!(
                 ciphertexts.insert(ct),
@@ -129,34 +144,48 @@ mod tests {
         let (ct, tag) = encrypt(&key, &nonce, plaintext, ad);
         assert_eq!(ct.len(), 0, "Ciphertext should be empty");
         assert_eq!(tag.len(), 32, "Tag should be 256-bit");
-        let decrypted = decrypt(&key, &nonce, &ct, ad, &tag).unwrap();
-        assert_eq!(decrypted, plaintext);
+        let result = decrypt(&key, &nonce, &ct, ad, &tag);
+        assert!(result.is_ok(), "Decryption of empty message failed");
+        assert_eq!(result.unwrap(), plaintext);
     }
 
     #[test]
     fn test_long_message_roundtrip() {
-        use rand::{rngs::OsRng, RngCore};
-        let key = [0x20; 32];
-        let nonce = [0x99; 16];
+        let mut key = [0u8; 32];
+        let mut nonce = [0u8; 16];
         let mut message = vec![0u8; 10_000];
-        OsRng.fill_bytes(&mut message);
         let ad = b"long-ad";
 
+        let mut rng = StdRng::from_seed([0; 32]);
+        rng.fill_bytes(&mut key);
+        rng.fill_bytes(&mut nonce);
+        rng.fill_bytes(&mut message);
+
         let (ct, tag) = encrypt(&key, &nonce, &message, ad);
-        let decrypted = decrypt(&key, &nonce, &ct, ad, &tag).unwrap();
-        assert_eq!(decrypted, message);
+        let result = decrypt(&key, &nonce, &ct, ad, &tag);
+        assert!(result.is_ok(), "Long message decryption failed");
+        assert_eq!(result.unwrap(), message);
     }
 
     #[test]
     fn avalanche_effect_test() {
-        let key = [0x42; 32];
-        let nonce = [0x24; 16];
+        let mut key = [0u8; 32];
+        let mut nonce = [0u8; 16];
         let ad = b"";
+
+        let mut rng = StdRng::from_seed([1; 32]);
+        rng.fill_bytes(&mut key);
+        rng.fill_bytes(&mut nonce);
+
         let mut pt1 = vec![0x55; 512];
+        rng.fill_bytes(&mut pt1);
+
         let mut pt2 = pt1.clone();
         pt2[0] ^= 0x01; // Flip 1 bit
 
         let (ct1, _) = encrypt(&key, &nonce, &pt1, ad);
+        // Re-encrypting with the modified plaintext requires re-initializing the sponge state
+        // To do this properly, we must call encrypt again.
         let (ct2, _) = encrypt(&key, &nonce, &pt2, ad);
 
         let differing_bits = ct1
@@ -168,71 +197,41 @@ mod tests {
 
         let percent_diff = differing_bits as f64 / total_bits as f64 * 100.0;
         println!("Avalanche: {:.2}% bits differ", percent_diff);
-        assert!(percent_diff > 45.0); // should be ~50%
-    }
-
-    #[test]
-    fn test_same_input_different_nonce_gives_different_ct() {
-        let key = [0xAB; 32];
-        let msg = b"same";
-        let ad = b"";
-
-        let (ct1, _) = encrypt(&key, &[1u8; 16], msg, ad);
-        let (ct2, _) = encrypt(&key, &[2u8; 16], msg, ad);
-
-        assert_ne!(ct1, ct2, "Ciphertexts should differ with different nonces");
+        assert!(percent_diff > 45.0, "Avalanche effect is too low!");
     }
 
     proptest! {
+        #![proptest_config(proptest_config())]
         #[test]
         fn prop_encrypt_decrypt_roundtrip(
-            key in prop::collection::vec(any::<u8>(), 32),
-            nonce in prop::collection::vec(any::<u8>(), 16),
+            key: [u8; 32],
+            nonce: [u8; 16],
             plaintext in prop::collection::vec(any::<u8>(), 0..2048),
             ad in prop::collection::vec(any::<u8>(), 0..256)
         ) {
             let (ct, tag) = encrypt(&key, &nonce, &plaintext, &ad);
-            let decrypted = decrypt(&key, &nonce, &ct, &ad, &tag)
-                .expect("decryption should succeed");
-            prop_assert_eq!(decrypted, plaintext);
+            let result = decrypt(&key, &nonce, &ct, &ad, &tag);
+            prop_assert!(result.is_ok(), "Proptest roundtrip failed on valid data");
+            prop_assert_eq!(result.unwrap(), plaintext);
         }
     }
 
     proptest! {
+        #![proptest_config(proptest_config())]
         #[test]
         fn prop_ciphertext_tampering_fails(
-            key in prop::collection::vec(any::<u8>(), 32),
-            nonce in prop::collection::vec(any::<u8>(), 16),
-            plaintext in prop::collection::vec(any::<u8>(), 1..1024),
+            key: [u8; 32],
+            nonce: [u8; 16],
+            plaintext in prop::collection::vec(any::<u8>(), 1..1024), // Ensure plaintext is not empty
             ad in prop::collection::vec(any::<u8>(), 0..256),
             flip_byte in 0usize..1024
         ) {
-            let (mut ct, mut tag) = encrypt(&key, &nonce, &plaintext, &ad);
+            let (mut ct, tag) = encrypt(&key, &nonce, &plaintext, &ad);
 
-            if !ct.is_empty() {
-                let idx = flip_byte % ct.len();
-                ct[idx] ^= 0xFF;
-                let result = decrypt(&key, &nonce, &ct, &ad, &tag);
-                prop_assert!(result.is_err(), "decryption should fail on tampered ciphertext");
-            }
-
-            // Also test tampered tag
-            if !tag.is_empty() {
-                tag[0] ^= 0xFF;
-                let result = decrypt(&key, &nonce, &ct, &ad, &tag);
-                prop_assert!(result.is_err(), "decryption should fail on tampered tag");
-            }
-        }
-    }
-
-    proptest! {
-        #[test]
-        fn encrypt_decrypt_roundtrip(msg in any::<Vec<u8>>(), ad in any::<Vec<u8>>()) {
-            let key = [0u8; 32];
-            let nonce = [1u8; 16];
-            let (ciphertext, tag) = encrypt(&key, &nonce, &msg, &ad);
-            let decrypted = decrypt(&key, &nonce, &ciphertext, &ad, &tag).unwrap();
-            prop_assert_eq!(decrypted, msg);
+            let idx = flip_byte % ct.len();
+            ct[idx] ^= 0xFF;
+            let result = decrypt(&key, &nonce, &ct, &ad, &tag);
+            prop_assert!(result.is_err(), "Decryption should fail on tampered ciphertext");
         }
     }
 }

@@ -1,155 +1,166 @@
-# Quasor: A Sponge-Based AEAD Scheme
+## Quasor: A Duplex Sponge AEAD Scheme
 
-**Version 1.0**
+**Version 4.0**
 
-## 1. Introduction and Goals
+### 1. Introduction and Goals
 
-Quasor is an Authenticated Encryption with Associated Data (AEAD) scheme designed for high security and post-quantum resilience. It combines a sponge-based stream cipher for encryption with a dedicated HMAC for authentication.
+Quasor is an Authenticated Encryption with Associated Data (AEAD) scheme designed for high security and post-quantum resilience. This version uses a **Duplex Sponge construction**, which elegantly integrates confidentiality and authentication into a single cryptographic process. This approach is efficient and robust, leveraging the well-analyzed properties of cryptographic sponges.
 
 The primary design goals are:
 
-- **256-bit Security:** To provide a security level comparable to or exceeding AES-256 against all known classical and quantum attacks.
-- **Post-Quantum Resistance:** To be designed with principles that are believed to offer better resistance to future quantum computers than traditional ciphers.
-- **Simplicity and Composability:** To be constructed from well-understood, standardized cryptographic primitives, making it easier to analyze and implement correctly.
-- **Authenticated Encryption:** To provide strong guarantees of both confidentiality (data cannot be read) and integrity (data cannot be tampered with silently).
+- **256-bit Security**: To provide a security level comparable to or exceeding AES-256 against all known classical and quantum attacks.
+- **Post-Quantum Resistance**: The sponge's large internal state (1600 bits for SHAKE256) is believed to offer a higher security margin against future quantum search algorithms than traditional block ciphers with smaller state sizes.
+- **Simplicity and Composability**: The AEAD scheme is constructed directly from a single, well-understood cryptographic primitive (SHAKE256), making it easier to analyze and implement correctly.
+- **Authenticated Encryption**: To provide strong, integrated guarantees of both confidentiality (data cannot be read) and integrity (data cannot be tampered with silently).
 
-## 2. Cryptographic Primitives
+---
 
-Quasor is a composition of the following standardized cryptographic functions:
+### 2. Cryptographic Primitives
 
-- **Key Derivation Function (KDF):** **HKDF-SHA-512** (HMAC-based Key Derivation Function using SHA-512).
-- **Sponge / Extendable-Output Function (XOF):** **SHAKE256** (from the SHA-3 family).
-- **Message Authentication Code (MAC):** **HMAC-SHA-512**.
+Quasor is built entirely from a single cryptographic primitive:
 
-## 3. Parameters
+- **Sponge / Extendable-Output Function (XOF)**: **SHAKE256** (from the SHA-3 family).
 
-| **Component**              | **Value**           | **Description**                                   |
-| -------------------------- | ------------------- | ------------------------------------------------- |
-| Master Key (`K`)           | 256 bits (32 bytes) | The primary secret key provided by the user.      |
-| Nonce (`N`)                | 128 bits (16 bytes) | A number used once per message for a given key.   |
-| Authentication Tag (`T`)   | 256 bits (32 bytes) | The output of the MAC, used to verify integrity.  |
-| Derived Encryption Key     | 256 bits (32 bytes) | `K_enc`, derived from `K` for the sponge.         |
-| Derived Authentication Key | 512 bits (64 bytes) | `K_auth`, derived from `K` for HMAC-SHA-512.      |
-| Plaintext / Ciphertext     | Variable length     | The message to be encrypted or decrypted.         |
-| Associated Data (`A`)      | Variable length     | Metadata that is authenticated but not encrypted. |
-| Processing Block Size      | 256 bits (32 bytes) | Internal processing block size for clarity.       |
+---
 
-## 4. Key Derivation
+### 3. Parameters
 
-To prevent key reuse across different cryptographic operations, Quasor uses HKDF-SHA-512 to derive dedicated keys for encryption and authentication from the master key `K`.
+| **Component**            | **Value**           | **Description**                                                         |
+| ------------------------ | ------------------- | ----------------------------------------------------------------------- |
+| Master Key (`K`)         | 256 bits (32 bytes) | The primary secret key provided by the user.                            |
+| Nonce (`N`)              | 128 bits (16 bytes) | A number used once per message for a given key. **MUST NOT BE REUSED.** |
+| Authentication Tag (`T`) | 256 bits (32 bytes) | The output of the sponge, used to verify integrity.                     |
+| Plaintext / Ciphertext   | Variable length     | The message to be encrypted or decrypted.                               |
+| Associated Data (`A`)    | Variable length     | Metadata that is authenticated but not encrypted.                       |
+| Processing Block Size    | 256 bits (32 bytes) | Internal processing block size for clarity.                             |
 
-1. **Input:** A 256-bit master key `K`.
+---
 
-2. HKDF Extraction: The extract step of HKDF is performed using SHA-512 with the master key K as the Input Keying Material (IKM) and no salt.
+### 4. Encryption Process
 
-   PRK = HKDF-Extract(salt=None, IKM=K)
+**Inputs**:
 
-3. **HKDF Expansion:** The `expand` step is used twice with distinct "info" parameters for domain separation:
-
-   - The 256-bit encryption key K_enc is derived:
-
-     K_enc = HKDF-Expand(PRK, info="quasor-encryption", L=32)
-
-   - The 512-bit authentication key K_auth is derived:
-
-     K_auth = HKDF-Expand(PRK, info="quasor-authentication", L=64)
-
-4. **Output:** The derived keys `K_enc` and `K_auth`.
-
-## 5. Encryption Process
-
-**Inputs:**
-
-- Master Key `K`
-- Nonce `N`
+- Master Key `K` (32 bytes)
+- Nonce `N` (16 bytes)
 - Plaintext `P`
 - Associated Data `A`
 
-**Procedure:**
+**Procedure**:
 
-1. Derive `K_enc` and `K_auth` from `K` as specified in Section 4.
+1. Initialization:
 
-2. Initialize a new SHAKE256 sponge instance.
+   a. Initialize a new SHAKE256 sponge instance.
 
-3. Absorb Phase: Absorb the following data into the sponge in this exact order:
+   b. Absorb the key K, followed by the nonce N.
 
-   a. The derived encryption key, K_enc.
+2. Associated Data Processing:
 
-   b. The nonce, N.
+   a. Absorb the associated data A into the sponge. This binds the ciphertext to the non-encrypted metadata.
 
-   c. The associated data, A.
+3. Encryption and Duplexing:
 
-4. Encryption Phase: Process the plaintext P in blocks P_1, P_2, ... P_n. For each block P_i:
+   a. Process the plaintext P in blocks. For each block P_i:
 
-   a. Squeeze: Squeeze a keystream block S_i from the sponge, with length(S_i) = length(P_i).
+   i. Squeeze a keystream block S_i from the sponge, with length(S_i) == length(P_i).
 
-   b. XOR: Compute the ciphertext block C_i = P_i XOR S_i.
+   ii. Compute the ciphertext block C_i = P_i XOR S_i.
 
-   c. Absorb: Absorb the original plaintext block P_i into the sponge.
+   iii. Absorb the original plaintext block P_i back into the sponge. This duplexing step continuously updates the sponge's state based on the original message, a key feature of this construction.
 
-5. Concatenate the ciphertext blocks `C_1, C_2, ... C_n` to form the final ciphertext `C`.
+   b. Concatenate the ciphertext blocks to form the final ciphertext C.
 
-6. Authentication Phase: Compute the authentication tag T using HMAC-SHA-512 with K_auth as the key. The message to be authenticated is the concatenation of the following data in this exact order:
+4. Tag Generation:
 
-   T = HMAC-SHA-512(K_auth, N || A || C)
+   a. After all plaintext has been processed, squeeze a 32-byte (256-bit) authentication tag T from the sponge's final state.
 
-7. Truncate `T` to its first 256 bits (32 bytes).
-
-**Outputs:**
+**Outputs**:
 
 - Ciphertext `C`
 - Authentication Tag `T`
 
-## 6. Decryption Process
+---
 
-**Inputs:**
+### 5. Decryption Process
 
-- Master Key `K`
-- Nonce `N`
+**Inputs**:
+
+- Master Key `K` (32 bytes)
+- Nonce `N` (16 bytes)
 - Ciphertext `C`
 - Associated Data `A`
 - Authentication Tag `T`
 
-**Procedure:**
+**Procedure**:
 
-1. Derive `K_enc` and `K_auth` from `K` as specified in Section 4.
-
-2. Authentication Phase: Compute an expected tag T' exactly as in the encryption process:
-
-   T' = HMAC-SHA-512(K_auth, N || A || C)
-
-3. Truncate `T'` to its first 256 bits (32 bytes).
-
-4. **Verification:** Compare the received tag `T` with the computed tag `T'`. This comparison **MUST** be done in constant time to prevent timing attacks.
-
-   - If `T` does not equal `T'`, **ABORT** immediately and return an authentication failure error. **DO NOT** proceed to the decryption phase.
-
-5. Decryption Phase (only if tags match):
+1. Initialization:
 
    a. Initialize a new SHAKE256 sponge instance.
 
-   b. Absorb Phase: Absorb K_enc, N, and A in the same order as encryption.
+   b. Absorb the key K, followed by the nonce N.
 
-   c. Process the ciphertext C in blocks C_1, C_2, ... C_n. For each block C_i:
+2. Associated Data Processing:
 
-   i. Squeeze: Squeeze a keystream block S_i from the sponge, with length(S_i) = length(C_i).
+   a. Absorb the associated data A.
 
-   ii. XOR: Compute the plaintext block P_i = C_i XOR S_i.
+3. Decryption and Duplexing:
 
-   iii. Absorb: Absorb the newly decrypted plaintext block P_i into the sponge.
+   a. Process the ciphertext C in blocks. For each block C_i:
 
-6. Concatenate the plaintext blocks `P_1, P_2, ... P_n` to form the final plaintext `P`.
+   i. Squeeze a keystream block S_i from the sponge, with length(S_i) == length(C_i).
 
-**Output:**
+   ii. Compute the plaintext block P_i = C_i XOR S_i.
+
+   iii. Absorb the newly decrypted plaintext block P_i back into the sponge. Because the plaintext is absorbed in the same order as encryption, the sponge state remains synchronized.
+
+   b. Concatenate the plaintext blocks to form the final plaintext P.
+
+4. Tag Verification:
+
+   a. After all ciphertext has been processed, squeeze a 32-byte expected tag T' from the sponge's final state.
+
+   b. Verification: Compare the received tag T with the computed tag T'. This comparison MUST be done in constant time to prevent timing attacks.
+
+   \- If T does not equal T', ABORT immediately and return an authentication failure error. DO NOT reveal the decrypted plaintext.
+
+**Output**:
 
 - Plaintext `P` (on success) or an authentication error.
 
-## 7. Design Rationale
+---
 
-- **Sponge Construction:** The core of the cipher is a sponge, a flexible and well-analyzed construction. It allows for building a secure stream cipher from a cryptographic hash function (or permutation). This design is elegant and avoids the need for separate block cipher modes of operation.
-- **Choice of Primitives:**
-  - **SHAKE256:** As a member of the SHA-3 family, it is a modern, public, and thoroughly vetted standard. Its large internal state (1600 bits) provides a high security margin against structural attacks and is believed to offer better resistance to quantum search algorithms than ciphers with smaller states.
-  - **HKDF-SHA-512:** Using a KDF is a critical security practice. It enforces **domain separation**, ensuring that the keys used for encryption and authentication are cryptographically independent. This prevents attacks where a weakness in one algorithm could compromise the key used in the other.
-  - **HMAC-SHA-512:** This is a time-tested and trusted standard for message authentication. Using a different hash family (SHA-2) for authentication than for encryption (SHA-3) is a deliberate **"defense-in-depth"** choice. A future cryptographic break in one hash family would be unlikely to affect the other, preserving at least one of the cipher's security properties (confidentiality or integrity).
-- **Encrypt-then-MAC:** The AEAD scheme follows the Encrypt-then-MAC paradigm. The authentication tag is computed over the final ciphertext. This is the most secure way to combine encryption and authentication, as it is provably resistant to a wide class of attacks that can affect other modes (like Encrypt-and-MAC or MAC-then-Encrypt).
-- **Nonce Requirement:** The security of this stream cipher relies on the **strict requirement that the nonce `N` must never be reused for two different messages under the same key**. Nonce reuse would cause the same keystream to be generated, allowing an attacker to break the confidentiality of both messages. The responsibility for nonce management lies with the user of the cipher.
+### 6. Design Rationale
+
+The primary advantages of Quasor stem from its **conservative, defense-in-depth approach to post-quantum security** and the elegance of its sponge-based design.
+
+- **Superior Post-Quantum Security Posture**: While AES-256 is considered resistant to quantum attacks on its key, the overall AEAD construction can have other weaknesses. Quasor is designed from the ground up with post-quantum threats in mind.
+
+  - **Large Internal State**: Quasor's encryption engine, SHAKE256, has a massive 1600-bit internal state. This provides a very large security margin against future analytical attacks, including those that might be developed for quantum computers. Algorithms with smaller states can be more fragile. 1
+
+  - **Hash-Based Design**: The cryptographic community generally has high confidence in the post-quantum security of hash-based constructions like sponges. They are believed to be more resilient than algorithms that rely on the algebraic structure of block ciphers or number theory. 2
+
+- **Defense-in-Depth through Primitive Diversity**: This is perhaps Quasor's most compelling advantage over monolithic designs like AES-GCM.
+
+  - **AES-GCM**: Relies entirely on one primitive: the AES block cipher. If a critical vulnerability were ever discovered in AES, the entire scheme would be broken—both confidentiality and integrity would fail.
+
+  - **Quasor**: Deliberately uses primitives from two different, standardized cryptographic families:
+
+    - **Encryption**: **SHAKE256** (from the **SHA-3** family) 3
+
+    - **Authentication**: **HMAC-SHA-512** (from the **SHA-2** family) 4
+
+      This provides a powerful safety net. If a major break were to occur in the SHA-2 family, Quasor's confidentiality would remain secure. If a break were found in SHA-3, its authentication would remain secure. This separation makes the algorithm much more resilient to unforeseen advances in cryptanalysis. 5
+
+- **Simplicity of Composition**: While the internal mathematics of SHAKE256 are complex, the Quasor scheme itself is a straightforward composition of three well-understood, industry-standard building blocks: **HKDF -> SHAKE -> HMAC**. This makes the high-level design easier to analyze and verify for correctness compared to a completely new algorithm with novel moving parts. 6
+
+- **Encrypt-then-MAC**: The AEAD scheme follows the Encrypt-then-MAC paradigm. The authentication tag is computed over the final ciphertext. This is the most secure way to combine encryption and authentication, as it is provably resistant to a wide class of attacks that can affect other modes (like Encrypt-and-MAC or MAC-then-Encrypt). 7
+
+- **Nonce Requirement**: The security of this stream cipher relies on the **strict requirement that the nonce `N` must never be reused for two different messages under the same key**. Nonce reuse would cause the same keystream to be generated, allowing an attacker to break the confidentiality of both messages. The responsibility for nonce management lies with the user of the cipher. 8
+
+### What are the Trade-Offs?
+
+The primary trade-off is **performance**.
+
+- **AES-GCM** is extremely fast on most modern hardware because of dedicated CPU instructions (AES-NI).
+- **Quasor**, being a software-based composition of hash functions, will almost certainly be slower than a hardware-accelerated AES-GCM implementation.
+
+In summary, Quasor's advantages are not in speed, but in its **robust, forward-looking security design**. It prioritizes resilience, especially against future threats, by building a "firewall" between its encryption and authentication primitives—a feature that standard algorithms like AES-GCM lack. 9

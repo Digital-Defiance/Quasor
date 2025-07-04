@@ -4,6 +4,7 @@ fn main() {
     let plaintext = b"Post-quantum secure message";
     let associated_data = b"header";
 
+    // Corrected: Removed .unwrap() as encrypt now returns a tuple directly.
     let (ciphertext, tag) = quasor::encrypt(&key, &nonce, plaintext, associated_data);
     let result = quasor::decrypt(&key, &nonce, &ciphertext, associated_data, &tag);
 
@@ -12,4 +13,3 @@ fn main() {
         Err(_) => println!("Decryption failed!"),
     }
 }
-
