@@ -66,8 +66,9 @@ fn main() {
     assert_eq!(result.unwrap(), plaintext);
 }
 ```
-## 5. Building and TestingThe project is a standard Cargo package.
+## 5. Building and Testing
+The project is a standard Cargo package.
 
 ### Run all unit and integration tests
-cargo test
+```$ cargo test```
 
