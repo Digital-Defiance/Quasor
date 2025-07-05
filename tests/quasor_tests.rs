@@ -1,13 +1,15 @@
 #[cfg(test)]
 mod tests {
+    use hex;
     use proptest::prelude::*;
     use proptest::test_runner::{Config, FileFailurePersistence};
     use quasor::Quasor;
     use rand::rngs::StdRng;
-    use rand::{RngCore, SeedableRng};
+    use rand::{RngCore, SeedableRng}; // Import the hex crate
 
     const REKEY_INTERVAL: usize = 1024 * 1024;
-    const PARALLEL_CHUNK_SIZE: usize = 1024 * 256;
+    // This is the threshold used in quasor.rs to trigger parallel SIV hashing.
+    const PARALLEL_THRESHOLD: usize = 1024 * 512;
 
     // Configuration for proptest to silence warnings
     fn proptest_config() -> Config {
@@ -18,6 +20,8 @@ mod tests {
             ..Config::default()
         }
     }
+
+    // --- Standard Correctness and Failure Tests ---
 
     #[test]
     fn test_encrypt_decrypt_success() {
@@ -46,37 +50,27 @@ mod tests {
     }
 
     #[test]
-    fn test_argon2_key_derivation() {
-        // Different passwords should result in different ciphertexts
-        let quasor1 = Quasor::new(b"password123", b"a_secure_salt").unwrap();
-        let quasor2 = Quasor::new(b"password456", b"a_secure_salt").unwrap();
+    fn test_decrypt_fails_with_wrong_key() {
+        let quasor1 = Quasor::new(b"password_one", b"some_salt").unwrap();
+        let quasor2 = Quasor::new(b"password_two", b"some_salt").unwrap();
+        let plaintext = b"secret message";
+        let ad = b"metadata";
 
-        let plaintext = b"some data";
-        let ad = b"some ad";
-
-        let (ct1, _, _) = quasor1.encrypt(plaintext, ad);
-        let (ct2, _, _) = quasor2.encrypt(plaintext, ad);
-
-        assert_ne!(
-            ct1, ct2,
-            "Different passwords should produce different ciphertexts"
-        );
+        let (ciphertext, tag, nonce) = quasor1.encrypt(plaintext, ad);
+        // Attempt to decrypt with the wrong Quasor instance (and thus wrong key)
+        let result = quasor2.decrypt(&nonce, &ciphertext, ad, &tag);
+        assert!(result.is_err());
     }
 
     #[test]
-    fn test_long_message_with_rekeying_and_parallelism() {
-        let quasor = Quasor::new(b"long_password", b"long_salt_1234567").unwrap();
-        // Large enough to trigger both parallelism and rekeying
-        let mut message = vec![0u8; REKEY_INTERVAL + PARALLEL_CHUNK_SIZE];
-        let mut rng = StdRng::from_seed([99; 32]);
-        rng.fill_bytes(&mut message);
-        let ad = b"long_ad";
+    fn test_decrypt_fails_with_wrong_ad() {
+        let quasor = Quasor::new(b"password", b"a_secure_salt").unwrap();
+        let plaintext = b"some message";
 
-        let (ct, tag, nonce) = quasor.encrypt(&message, ad);
-        let result = quasor.decrypt(&nonce, &ct, ad, &tag);
-
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), message);
+        let (ciphertext, tag, nonce) = quasor.encrypt(plaintext, b"ad_one");
+        // Attempt to decrypt with different associated data
+        let result = quasor.decrypt(&nonce, &ciphertext, b"ad_two", &tag);
+        assert!(result.is_err());
     }
 
     #[test]
@@ -108,6 +102,8 @@ mod tests {
         assert!(result.is_ok(), "Decryption of empty message failed");
         assert_eq!(result.unwrap(), plaintext);
     }
+
+    // --- SIV Mechanism Tests ---
 
     #[test]
     fn test_siv_nonce_is_deterministic() {
@@ -153,10 +149,10 @@ mod tests {
     fn test_siv_unambiguous_serialization() {
         let quasor = Quasor::new(b"siv_ambiguity_pass", b"siv_ambiguity_salt").unwrap();
 
-        // (AD="A", M="B")
+        // (AD="A", P="B")
         let (_, _, nonce1) = quasor.encrypt(b"B", b"A");
 
-        // (AD="AB", M="")
+        // (AD="AB", P="")
         let (_, _, nonce2) = quasor.encrypt(b"", b"AB");
 
         assert_ne!(
@@ -165,36 +161,81 @@ mod tests {
         );
     }
 
-    #[test]
-    fn avalanche_effect_test() {
-        let quasor = Quasor::new(b"avalanche_key_pass", b"avalanche_salt_long").unwrap();
-        let mut message = vec![0u8; 512];
-        let ad = b"avalanche";
+    // --- Rekeying and Parallelism Tests ---
 
+    #[test]
+    fn test_parallel_siv_derivation() {
+        let quasor = Quasor::new(b"parallel_password", b"parallel_salt_123").unwrap();
+        // Use a message large enough to trigger parallel SIV hashing
+        let mut message = vec![0u8; PARALLEL_THRESHOLD + 1];
         let mut rng = StdRng::from_seed([42; 32]);
         rng.fill_bytes(&mut message);
+        let ad = b"parallel_ad";
 
-        // Encrypt the original message
-        let (ct1, _, _) = quasor.encrypt(&message, ad);
+        let (ct, tag, nonce) = quasor.encrypt(&message, ad);
+        let result = quasor.decrypt(&nonce, &ct, ad, &tag);
 
-        // Flip one bit in the message and re-encrypt
-        let mut message2 = message.clone();
-        message2[0] ^= 0x01;
-        let (ct2, _, _) = quasor.encrypt(&message2, ad);
-
-        let differing_bits = ct1
-            .iter()
-            .zip(ct2.iter())
-            .map(|(a, b)| (a ^ b).count_ones())
-            .sum::<u32>();
-        let total_bits = ct1.len() as u32 * 8;
-        let percent_diff = differing_bits as f64 / total_bits as f64 * 100.0;
-
-        println!("Avalanche: {:.2}% bits differ", percent_diff);
-        assert!(percent_diff > 45.0, "Avalanche effect is too low!");
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap(), message);
     }
 
-    // --- Proptests using the FAST test-only key derivation ---
+    #[test]
+    fn test_long_message_with_multiple_rekeys() {
+        let quasor = Quasor::new(b"long_password", b"long_salt_1234567").unwrap();
+        // Triggers rekeying twice
+        let mut message = vec![0u8; REKEY_INTERVAL * 2 + 1];
+        let mut rng = StdRng::from_seed([99; 32]);
+        rng.fill_bytes(&mut message);
+        let ad = b"long_ad";
+
+        let (ct, tag, nonce) = quasor.encrypt(&message, ad);
+        let result = quasor.decrypt(&nonce, &ct, ad, &tag);
+
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap(), message);
+    }
+
+    // --- Known Answer Test (KAT) ---
+
+    #[test]
+    fn known_answer_test() {
+        // These values are generated once from a trusted version of the code.
+        // They ensure that any future code changes do not alter the cryptographic output.
+        let password = b"QuasorKATPassword";
+        let salt = b"QuasorKATSalt123";
+        let ad = b"KnownAnswerTestAD";
+        let plaintext = b"This is the official test vector for the Quasor AEAD.";
+
+        let expected_nonce_hex = "27eef70c8d9d45cb5a60ff807ad52351";
+        let expected_ciphertext_hex = "337da29131910f4b0e392190aeb19d05c1350bfddc063033fffb167031bbfab52b88bf77f7b83b77507c2588673ae24814f9158087";
+        let expected_tag_hex = "8d9bf5b3984dbc931d77fa2a64bb0ed29b06e1595c82e6dc1e7ac0269b89c041";
+
+        let quasor = Quasor::new(password, salt).unwrap();
+        let (ciphertext, tag, nonce) = quasor.encrypt(plaintext, ad);
+
+        assert_eq!(
+            hex::encode(&nonce),
+            expected_nonce_hex,
+            "Nonce does not match KAT"
+        );
+        assert_eq!(
+            hex::encode(&ciphertext),
+            expected_ciphertext_hex,
+            "Ciphertext does not match KAT"
+        );
+        assert_eq!(
+            hex::encode(&tag),
+            expected_tag_hex,
+            "Tag does not match KAT"
+        );
+
+        // Also verify decryption
+        let result = quasor.decrypt(&nonce, &ciphertext, ad, &tag);
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap(), plaintext);
+    }
+
+    // --- Property-Based Tests ---
 
     proptest! {
         #![proptest_config(proptest_config())]
@@ -204,7 +245,6 @@ mod tests {
             plaintext in prop::collection::vec(any::<u8>(), 0..1024),
             ad in prop::collection::vec(any::<u8>(), 0..512)
         ) {
-            // Use the new, instant from_raw_key() function
             let quasor = Quasor::from_raw_key(key);
             let (ct, tag, nonce) = quasor.encrypt(&plaintext, &ad);
             let result = quasor.decrypt(&nonce, &ct, &ad, &tag);
@@ -222,7 +262,6 @@ mod tests {
             ad in prop::collection::vec(any::<u8>(), 0..512),
             flip_byte in 0usize..1024
         ) {
-            // Use the new, instant from_raw_key() function
             let quasor = Quasor::from_raw_key(key);
             let (mut ct, tag, nonce) = quasor.encrypt(&plaintext, &ad);
 

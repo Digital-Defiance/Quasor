@@ -2,7 +2,7 @@
 
 **Version 6.0**
 
-[![Rust](https://github.com/JessicaMulein/Quasor/actions/workflows/rust.yml/badge.svg)](https://github.com/JessicaMulein/Quasor/actions/workflows/rust.yml)
+[![Rust](https://github.com/Digital-Defiance/Quasor/actions/workflows/rust.yml/badge.svg)](https://github.com/Digital-Defiance/Quasor/actions/workflows/rust.yml)
 
 ## 1. Overview
 
@@ -14,23 +14,24 @@ The construction is based on a **duplex sponge** using **SHAKE256**, providing a
 
 ## 2. Core Features
 
-* **Post-Quantum Resistance**: The core cipher uses a SHAKE256 sponge, which is built on a 1600-bit permutation. The large internal state provides a high security margin against both classical and quantum cryptanalysis, including attacks like Grover's algorithm.
-* **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism using a keyed BLAKE3 hash. The nonce is derived deterministically from the message and associated data. This prevents catastrophic failure in the event of accidental nonce reuse, a common and critical vulnerability in other AEADs.
-* **Forward Secrecy & Key Erasure**: An automatic **rekeying** mechanism is integrated into the duplexing process. After every 1 MiB of data, the sponge's internal state is used to generate a new key, and the old key material is cryptographically erased. This ensures that a single state compromise does not reveal past messages.
-* **Memory-Hard Key Derivation**: Uses **Argon2id** with its recommended secure defaults to derive the master encryption key from a user-provided password. This provides strong protection against offline brute-force and dictionary attacks.
-* **Secure Memory Management**: The implementation uses the `zeroize` crate to securely overwrite sensitive key material in memory as soon as it goes out of scope.
+- **Post-Quantum Resistance**: The core cipher uses a SHAKE256 sponge, which is built on a 1600-bit permutation. The large internal state provides a high security margin against both classical and quantum cryptanalysis, including attacks like Grover's algorithm.
+- **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism using a keyed BLAKE3 hash. The nonce is derived deterministically from the message and associated data. This prevents catastrophic failure in the event of accidental nonce reuse, a common and critical vulnerability in other AEADs.
+- **Forward Secrecy & Key Erasure**: An automatic **rekeying** mechanism is integrated into the duplexing process. After every 1 MiB of data, the sponge's internal state is used to generate a new key, and the old key material is cryptographically erased. This ensures that a single state compromise does not reveal past messages.
+- **Memory-Hard Key Derivation**: Uses **Argon2id** with its recommended secure defaults to derive the master encryption key from a user-provided password. This provides strong protection against offline brute-force and dictionary attacks.
+- **Secure Memory Management**: The implementation uses the `zeroize` crate to securely overwrite sensitive key material in memory as soon as it goes out of scope.
 
 ## 3. Cryptographic Construction
 
 Quasor is a stateful AEAD built on the following primitives:
 
-| Role | Primitive | Rationale |
-| :--- | :--- | :--- |
-| **Password Hashing** | Argon2id | Memory-hard KDF to protect user passwords. |
-| **Nonce Derivation (SIV)** | BLAKE3 (Keyed) | Extremely fast, parallelizable hash for deriving a unique nonce from message content. |
-| **Core Cipher** | SHAKE256 Duplex | A single, elegant primitive for providing both confidentiality and authentication. |
+| Role                       | Primitive       | Rationale                                                                             |
+| :------------------------- | :-------------- | :------------------------------------------------------------------------------------ |
+| **Password Hashing**       | Argon2id        | Memory-hard KDF to protect user passwords.                                            |
+| **Nonce Derivation (SIV)** | BLAKE3 (Keyed)  | Extremely fast, parallelizable hash for deriving a unique nonce from message content. |
+| **Core Cipher**            | SHAKE256 Duplex | A single, elegant primitive for providing both confidentiality and authentication.    |
 
 The high-level process is as follows:
+
 1.  A master key `K` is derived from a password and salt using **Argon2id**.
 2.  A nonce `N` is derived via `N = BLAKE3(K, AD || Plaintext)`.
 3.  A SHAKE256 sponge is initialized by absorbing `K`, `N`, and `AD`.
@@ -66,9 +67,16 @@ fn main() {
     assert_eq!(result.unwrap(), plaintext);
 }
 ```
+
 ## 5. Building and Testing
+
 The project is a standard Cargo package.
 
 ### Run all unit and integration tests
-```$ cargo test```
 
+`$ cargo test`
+
+## Forks
+
+- [https://github.com/JessicaMulein/Quasor](https://github.com/JessicaMulein/Quasor)
+  - [https://quasor.jessicamulein.com](https://quasor.jessicamulein.com)
