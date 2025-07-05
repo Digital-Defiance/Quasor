@@ -1,0 +1,10 @@
+[package]
+name = "quasor-repl"
+version = "0.1.0"
+edition = "2021"
+publish = false      # Prevent this from being published to crates.io
+
+[dependencies]
+# It can now depend on your `quasor` library crate
+quasor = { workspace = true }
+hex = { workspace = true }

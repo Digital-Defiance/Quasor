@@ -5,7 +5,7 @@ function invoke_quasor_repomix() {
     npx repomix --ignore "**/target/" --ignore "**/coverage/" --ignore "repomix*.xml" --ignore "tmp.txt"
 }
 
-# Function to run tests with coverage
+# Function to run tests with coverage for the 'quasor' crate
 function invoke_quasor_test_with_coverage() {
     local proptest_cases=10000
     
@@ -60,14 +60,14 @@ function invoke_quasor_test_with_coverage() {
     echo "PROPTEST_CASES set to: $PROPTEST_CASES"
 
     echo "Running cargo test... (writes to tmp.txt)"
-    cargo test --no-fail-fast -- --nocapture 2>&1 | tee tmp.txt
+    cargo test -p quasor --no-fail-fast -- --nocapture 2>&1 | tee tmp.txt
     echo "Cargo test finished."
 
     echo "Checking for .profraw files in $coverage_data_dir..."
     ls -la "$coverage_data_dir" || echo "No files found in coverage data directory"
 
     echo "Running grcov to generate coverage report..."
-    grcov "$coverage_data_dir" --binary-path ./target/debug/ -s . -t html --branch --ignore-not-existing -o ./coverage/
+    grcov "$coverage_data_dir" --binary-path ./target/debug/ -s . -t html --branch --ignore-not-existing -o ./coverage/ -p quasor
     echo "Coverage report generated in ./coverage/ folder."
 }
 

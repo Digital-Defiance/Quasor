@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "quasor"
-version = "0.1.0"
+version = "6.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -770,6 +770,14 @@ dependencies = [
  "tiny-keccak",
  "visibility",
  "zeroize",
+]
+
+[[package]]
+name = "quasor-repl"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "quasor",
 ]
 
 [[package]]

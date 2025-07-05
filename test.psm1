@@ -17,27 +17,28 @@ function Invoke-QuasorTestWithCoverage {
     }
 
     try {
+        # Restoring the Windows-specific stack size argument
         $env:RUSTFLAGS = "-Cinstrument-coverage -C link-args=/STACK:33554432"
         $env:LLVM_PROFILE_FILE = "$coverage_data_dir\mpp-%p-%m.profraw"
-        $env:VERBOSITY = $Verbosity
+        
         Write-Host "RUSTFLAGS set to: $env:RUSTFLAGS"
         Write-Host "LLVM_PROFILE_FILE set to: $env:LLVM_PROFILE_FILE"
         Write-Host "PROPTEST_CASES set to: $env:PROPTEST_CASES"
 
         Write-Host "Running cargo test... (writes to tmp.txt)"
-        cargo test --no-fail-fast -- --nocapture 2>&1 | Tee-Object -FilePath tmp.txt
+        cargo test -p quasor --no-fail-fast -- --nocapture 2>&1 | Tee-Object -FilePath tmp.txt
         Write-Host "Cargo test finished."
 
         Write-Host "Checking for .profraw files in $coverage_data_dir..."
         Get-ChildItem -Path $coverage_data_dir
 
         Write-Host "Running grcov to generate coverage report..."
-        grcov $coverage_data_dir --binary-path ./target/debug/ -s . -t html --branch --ignore-not-existing -o ./coverage/
+        grcov $coverage_data_dir --binary-path ./target/debug/ -s . -t html --branch --ignore-not-existing -o ./coverage/ -p quasor
         Write-Host "Coverage report generated in ./coverage/ folder."
     }
     catch {
         Write-Host "An error occurred during the test or coverage generation process."
-        Write-Error $_
+        Write-Error $_.Exception.Message
         return
     }
     finally {

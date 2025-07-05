@@ -1,20 +1,7 @@
-[package]
-name = "quasor"
-version = "0.1.0"
-edition = "2021"
+[workspace]
+members = ["crates/quasor", "crates/quasor-repl"]
 
-[lib]
-crate-type = ["staticlib", "rlib"]
-
-[[bin]]
-name = "quasor-repl"
-path = "src/main.rs"
-
-[[bench]]
-name = "benchmark"
-harness = false
-
-[dependencies]
+[workspace.dependencies]
 tiny-keccak = { version = "2.0.2", features = ["shake"] }
 blake3 = { version = "1.5.1", features = ["rayon"] }
 argon2 = "0.5.3"
@@ -22,8 +9,9 @@ rayon = "1.10.0"
 zeroize = { version = "1.7.0", features = ["zeroize_derive"] }
 subtle = "2.5.0"
 hex = "0.4"
+quasor = { path = "crates/quasor", version = "6.1.0" }
 
-[dev-dependencies]
+[workspace.dev-dependencies]
 criterion = "0.6.0"
 rand = { version = "0.9.1", features = ["std"] }
 proptest = "1.7.0"
