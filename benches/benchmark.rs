@@ -3,14 +3,15 @@ use aes_gcm::Aes256Gcm;
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use quasor::Quasor;
-use rand::{RngCore, rng};
+use rand::{rng, RngCore};
 use std::hint::black_box;
 use tiny_keccak::{Hasher, Shake};
 
 fn benchmark_aead_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("AEAD Comparison");
     let mut buffer = vec![0u8; 1024 * 128]; // 128KB
-    rng().fill_bytes(&mut buffer);
+    let mut rng = rng();
+    rng.fill_bytes(&mut buffer);
 
     let ad = b"comparative_benchmark";
 
@@ -47,7 +48,8 @@ fn benchmark_argon2_key_derivation(c: &mut Criterion) {
     });
 }
 
-/// Benchmarks the fast, parallelized BLAKE3-based SIV nonce derivation.
+/// This benchmark now correctly isolates the SIV nonce derivation by calling
+/// the `derive_nonce` function directly, removing encryption overhead from the measurement.
 fn benchmark_siv_nonce_derivation(c: &mut Criterion) {
     let quasor = Quasor::from_raw_key([0; 32]);
     let ad = b"associated_data_for_benchmarking";
@@ -56,17 +58,52 @@ fn benchmark_siv_nonce_derivation(c: &mut Criterion) {
 
     for &size in &[1024, 128 * 1024, 2 * 1024 * 1024] {
         let mut buffer = vec![0u8; size];
-        rng().fill_bytes(&mut buffer);
+        let mut rng = rng();
+        rng.fill_bytes(&mut buffer);
 
         group.throughput(Throughput::Bytes(size as u64));
         group.bench_with_input(
             format!("Derive Nonce for {} bytes", size),
             &buffer,
             |b, buf| {
-                // For simplicity here, we benchmark the full encrypt but know the cost is dominated by SIV.
                 b.iter(|| {
-                    let (_ct, _tag, _nonce) = quasor.encrypt(black_box(buf), black_box(ad));
+                    // Call derive_nonce directly for an accurate measurement.
+                    quasor.derive_nonce(black_box(buf), black_box(ad));
                 })
+            },
+        );
+    }
+    group.finish();
+}
+
+/// This new benchmark group measures performance on small message sizes,
+/// which are common in many real-world protocols (e.g., TLS records, game packets).
+fn benchmark_small_messages(c: &mut Criterion) {
+    let quasor = Quasor::from_raw_key([0; 32]);
+    let ad = b"small_message_ad";
+    let mut group = c.benchmark_group("Quasor Throughput (Small Messages)");
+
+    // Common network packet sizes and small data chunks
+    for &size in &[64, 256, 1500] {
+        let mut buffer = vec![0u8; size];
+        let mut rng = rng();
+        rng.fill_bytes(&mut buffer);
+
+        group.throughput(Throughput::Bytes(size as u64));
+
+        // Benchmark encryption
+        group.bench_with_input(format!("Encrypt {} bytes", size), &buffer, |b, buf| {
+            b.iter(|| quasor.encrypt(black_box(buf), black_box(ad)))
+        });
+
+        // Pre-encrypt for decryption benchmark
+        let (ciphertext, tag, nonce) = quasor.encrypt(&buffer, ad);
+        // Benchmark decryption
+        group.bench_with_input(
+            format!("Decrypt {} bytes", size),
+            &(ciphertext.clone(), tag.clone(), nonce.clone()),
+            |b, (ct, t, n)| {
+                b.iter(|| quasor.decrypt(black_box(n), black_box(ct), black_box(ad), black_box(t)))
             },
         );
     }
@@ -77,12 +114,13 @@ fn benchmark_encryption(c: &mut Criterion) {
     let quasor = Quasor::from_raw_key([0; 32]); // Use fast keying for encryption benchmarks
     let ad = b"associated_data_for_benchmarking";
 
-    let mut group = c.benchmark_group("Quasor Encryption Throughput");
+    let mut group = c.benchmark_group("Quasor Encryption Throughput (Large Messages)");
 
     // Test a wider range of sizes to see performance scaling and rekeying impact
     for &size in &[1024, 128 * 1024, 1024 * 1024, 4 * 1024 * 1024] {
         let mut buffer = vec![0u8; size];
-        rng().fill_bytes(&mut buffer);
+        let mut rng = rng();
+        rng.fill_bytes(&mut buffer);
 
         group.throughput(Throughput::Bytes(size as u64));
         group.bench_with_input(format!("Encrypt {} bytes", size), &buffer, |b, buf| {
@@ -96,11 +134,12 @@ fn benchmark_decryption(c: &mut Criterion) {
     let quasor = Quasor::from_raw_key([0; 32]);
     let ad = b"associated_data_for_benchmarking";
 
-    let mut group = c.benchmark_group("Quasor Decryption Throughput");
+    let mut group = c.benchmark_group("Quasor Decryption Throughput (Large Messages)");
 
     for &size in &[1024, 128 * 1024, 1024 * 1024, 4 * 1024 * 1024] {
         let mut buffer = vec![0u8; size];
-        rng().fill_bytes(&mut buffer);
+        let mut rng = rng();
+        rng.fill_bytes(&mut buffer);
 
         // Pre-encrypt the data so we are only benchmarking decryption
         let (ciphertext, tag, nonce) = quasor.encrypt(&buffer, ad);
@@ -120,7 +159,8 @@ fn benchmark_decryption(c: &mut Criterion) {
 fn benchmark_shake256(c: &mut Criterion) {
     let mut group = c.benchmark_group("SHAKE256 Sponge");
     let mut input = [0u8; 1024];
-    rng().fill_bytes(&mut input);
+    let mut rng = rng();
+    rng.fill_bytes(&mut input);
 
     group.throughput(Throughput::Bytes(input.len() as u64));
     group.bench_function("Absorb 1KB", |b| {
@@ -134,7 +174,8 @@ fn benchmark_shake256(c: &mut Criterion) {
 fn benchmark_blake3(c: &mut Criterion) {
     let mut group = c.benchmark_group("BLAKE3 Hash");
     let mut input = [0u8; 1024 * 1024]; // 1MB
-    rng().fill_bytes(&mut input);
+    let mut rng = rng();
+    rng.fill_bytes(&mut input);
 
     group.throughput(Throughput::Bytes(input.len() as u64));
     group.bench_function("Hash 1MB", |b| {
@@ -149,6 +190,7 @@ criterion_group!(
     benchmark_aead_comparison,
     benchmark_argon2_key_derivation,
     benchmark_siv_nonce_derivation,
+    benchmark_small_messages,
     benchmark_encryption,
     benchmark_decryption,
     benchmark_shake256,

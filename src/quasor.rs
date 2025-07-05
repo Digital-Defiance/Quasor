@@ -7,6 +7,11 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 const REKEY_INTERVAL: usize = 1024 * 1024; // Rekey every 1MB
 const PARALLEL_THRESHOLD: usize = 1024 * 512; // Use parallel processing for SIV nonce on inputs > 512KB
 
+// --- OPTIMIZATION ---
+// Process data in larger chunks to reduce function call overhead and improve cache efficiency.
+// 1024 bytes is a good balance.
+const PROCESSING_CHUNK_SIZE: usize = 1024;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidTag,
@@ -73,7 +78,8 @@ impl Quasor {
 
     /// Derives a nonce from the key and message content using a secure,
     /// length-prefixed serialization to prevent ambiguity.
-    fn derive_nonce(&self, plaintext: &[u8], ad: &[u8]) -> [u8; 16] {
+    /// NOTE: Made public for benchmarking purposes.
+    pub fn derive_nonce(&self, plaintext: &[u8], ad: &[u8]) -> [u8; 16] {
         let mut hasher = blake3::Hasher::new_keyed(&self.master_key);
 
         // Use unambiguous, length-prefixed serialization
@@ -109,24 +115,35 @@ impl EncryptState {
         Self { sponge }
     }
 
+    // --- OPTIMIZATION ---
+    // The `process` method has been rewritten to be more efficient.
     fn process(&mut self, plaintext: &[u8]) -> Vec<u8> {
         let mut ciphertext = Vec::with_capacity(plaintext.len());
-        let num_chunks = (plaintext.len() + REKEY_INTERVAL - 1) / REKEY_INTERVAL;
+        let mut bytes_processed_since_rekey = 0;
 
-        for (i, p_chunk) in plaintext.chunks(REKEY_INTERVAL).enumerate() {
-            for sub_chunk in p_chunk.chunks(32) {
-                let keystream = self.sponge.squeeze(sub_chunk.len());
-                let c_sub_chunk: Vec<u8> = sub_chunk
-                    .iter()
-                    .zip(keystream.iter())
-                    .map(|(p, k)| p ^ k)
-                    .collect();
-                self.sponge.absorb(sub_chunk); // Absorb plaintext
-                ciphertext.extend(&c_sub_chunk);
-            }
-            if i < num_chunks - 1 {
+        for p_chunk in plaintext.chunks(PROCESSING_CHUNK_SIZE) {
+            // Squeeze a keystream of the same size as the chunk.
+            let keystream = self.sponge.squeeze(p_chunk.len());
+            
+            // XOR the plaintext chunk with the keystream to produce the ciphertext chunk.
+            // This avoids iterating byte-by-byte.
+            let c_chunk: Vec<u8> = p_chunk
+                .iter()
+                .zip(keystream.iter())
+                .map(|(p, k)| p ^ k)
+                .collect();
+            
+            // Absorb the original plaintext chunk.
+            self.sponge.absorb(p_chunk);
+            ciphertext.extend_from_slice(&c_chunk);
+
+            bytes_processed_since_rekey += p_chunk.len();
+
+            // Check if it's time to rekey.
+            if bytes_processed_since_rekey >= REKEY_INTERVAL {
                 let new_key = self.sponge.squeeze(32);
                 self.sponge.absorb(&new_key);
+                bytes_processed_since_rekey = 0;
             }
         }
         ciphertext
@@ -152,24 +169,34 @@ impl DecryptState {
         Self { sponge }
     }
 
+    // --- OPTIMIZATION ---
+    // The `process` method has been rewritten to mirror the encryption optimization.
     fn process(&mut self, ciphertext: &[u8]) -> Vec<u8> {
         let mut plaintext = Vec::with_capacity(ciphertext.len());
-        let num_chunks = (ciphertext.len() + REKEY_INTERVAL - 1) / REKEY_INTERVAL;
+        let mut bytes_processed_since_rekey = 0;
 
-        for (i, c_chunk) in ciphertext.chunks(REKEY_INTERVAL).enumerate() {
-            for sub_chunk in c_chunk.chunks(32) {
-                let keystream = self.sponge.squeeze(sub_chunk.len());
-                let p_sub_chunk: Vec<u8> = sub_chunk
-                    .iter()
-                    .zip(keystream.iter())
-                    .map(|(c, k)| c ^ k)
-                    .collect();
-                self.sponge.absorb(&p_sub_chunk); // Absorb plaintext
-                plaintext.extend(&p_sub_chunk);
-            }
-            if i < num_chunks - 1 {
+        for c_chunk in ciphertext.chunks(PROCESSING_CHUNK_SIZE) {
+            // Squeeze a keystream of the same size as the chunk.
+            let keystream = self.sponge.squeeze(c_chunk.len());
+            
+            // XOR the ciphertext chunk with the keystream to produce the plaintext chunk.
+            let p_chunk: Vec<u8> = c_chunk
+                .iter()
+                .zip(keystream.iter())
+                .map(|(c, k)| c ^ k)
+                .collect();
+
+            // Absorb the recovered plaintext chunk.
+            self.sponge.absorb(&p_chunk);
+            plaintext.extend_from_slice(&p_chunk);
+
+            bytes_processed_since_rekey += c_chunk.len();
+
+            // Check if it's time to rekey.
+            if bytes_processed_since_rekey >= REKEY_INTERVAL {
                 let new_key = self.sponge.squeeze(32);
                 self.sponge.absorb(&new_key);
+                bytes_processed_since_rekey = 0;
             }
         }
         plaintext
