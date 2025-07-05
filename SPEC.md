@@ -88,7 +88,7 @@ The master key `K` for the cipher is derived from a user-provided password and a
 
    a. After all ciphertext is processed, an expected tag T' is squeezed from the sponge's final state.
 
-   b. The received tag T is compared to T' in constant time. If they do not match, the process aborts, and an error is returned.
+   b. The received tag T must be compared to the computed tag T' using a constant-time equality function. This is a critical step to prevent timing side-channel attacks. If they do not match, the process aborts, and an error is returned.
 
 3. Nonce Verification:
 
@@ -100,10 +100,11 @@ The master key `K` for the cipher is derived from a user-provided password and a
 
 - Plaintext `P` (on success) or an authentication error.
 
-## **6. Design Rationale and Security Considerations**
+## 6. Design Rationale and Security Considerations
 
-- **\*\*Sequential Duplexing\*\***: The core encryption/decryption loop is intentionally sequential. While parallelizing this step is possible in some sponge modes, it would break the specific duplex construction used here, which relies on a sequential state to ensure security. The performance gain was not worth the security trade-off. Parallelism is safely used in the SIV nonce derivation step, where it provides a significant speedup for large messages without compromising the core cipher.
-- **\*\*Memory-Hard KDF\*\***: Using Argon2id makes Quasor highly resistant to password cracking attempts. It is the recommended choice for any application where the encryption key is derived from a user-provided password.
-- **\*\*Nonce-Misuse Resistance (SIV)\*\***: By deriving the nonce deterministically from the message content, Quasor prevents the catastrophic key-reuse vulnerabilities that plague many other AEADs. If a user accidentally encrypts the same message twice, the same nonce will be generated, resulting in the same ciphertext. This reveals that a message was repeated but does **\*\*not\*\*** compromise the security of other messages.
-- **\*\*Forward Secrecy (Rekeying)\*\***: The automatic rekeying mechanism ensures that a compromise of the cipher's state at any given time does not compromise previously encrypted data. This makes Quasor suitable for long-lived, secure communication sessions.
-- **\*\*Secure Memory\*\***: The `Quasor` struct and its internal states are designed to use the `zeroize` crate, which securely overwrites sensitive key material in memory as soon as it goes out of scope, protecting against certain types of memory-scraping attacks.
+- **Constant-Time Operations**: All comparisons of cryptographic secrets (specifically, the authentication tag and the SIV nonce) must be performed in constant time. This mitigates timing side-channel attacks, where an attacker could infer information about secrets by measuring the time it takes for a comparison to complete.
+- **Sequential Duplexing**: The core encryption/decryption loop is intentionally sequential. While parallelizing this step is possible in some sponge modes, it would break the specific duplex construction used here, which relies on a sequential state to ensure security. The performance gain was not worth the security trade-off. Parallelism is safely used in the SIV nonce derivation step, where it provides a significant speedup for large messages without compromising the core cipher.
+- **Memory-Hard KDF**: Using Argon2id makes Quasor highly resistant to password cracking attempts. It is the recommended choice for any application where the encryption key is derived from a user-provided password.
+- **Nonce-Misuse Resistance (SIV)**: By deriving the nonce deterministically from the message content, Quasor prevents the catastrophic key-reuse vulnerabilities that plague many other AEADs. If a user accidentally encrypts the same message twice, the same nonce will be generated, resulting in the same ciphertext. This reveals that a message was repeated but does **not** compromise the security of other messages.
+- **Forward Secrecy (Rekeying)**: The automatic rekeying mechanism ensures that a compromise of the cipher's state at any given time does not compromise previously encrypted data. This makes Quasor suitable for long-lived, secure communication sessions.
+- **Secure Memory**: The `Quasor` struct and its internal states are designed to use the `zeroize` crate, which securely overwrites sensitive key material in memory as soon as it goes out of scope, protecting against certain types of memory-scraping attacks.

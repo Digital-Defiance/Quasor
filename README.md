@@ -14,10 +14,11 @@ The construction is based on a **duplex sponge** using **SHAKE256**, providing a
 
 ## 2. Core Features
 
-- **Post-Quantum Resistance**: The core cipher uses a SHAKE256 sponge, which is built on a 1600-bit permutation. The large internal state provides a high security margin against both classical and quantum cryptanalysis, including attacks like Grover's algorithm.
-- **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism using a keyed BLAKE3 hash. The nonce is derived deterministically from the message and associated data. This prevents catastrophic failure in the event of accidental nonce reuse, a common and critical vulnerability in other AEADs.
-- **Forward Secrecy & Key Erasure**: An automatic **rekeying** mechanism is integrated into the duplexing process. After every 1 MiB of data, the sponge's internal state is used to generate a new key, and the old key material is cryptographically erased. This ensures that a single state compromise does not reveal past messages.
-- **Memory-Hard Key Derivation**: Uses **Argon2id** with its recommended secure defaults to derive the master encryption key from a user-provided password. This provides strong protection against offline brute-force and dictionary attacks.
+- **Post-Quantum Resistance**: The core cipher uses a SHAKE256 sponge, which is built on a 1600-bit permutation. The large internal state provides a high security margin against both classical and quantum cryptanalysis.
+- **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism using a keyed BLAKE3 hash. The nonce is derived deterministically from the message and associated data, preventing catastrophic failure in the event of accidental nonce reuse.
+- **Forward Secrecy & Key Erasure**: An automatic **rekeying** mechanism is integrated into the duplexing process. After every 1 MiB of data, the sponge's internal state is used to generate a new key, and the old key material is cryptographically erased.
+- **Memory-Hard Key Derivation**: Uses **Argon2id** with its recommended secure defaults to derive the master encryption key from a user-provided password, protecting against offline brute-force attacks.
+- **Side-Channel Resistant**: Critical comparisons (e.g., tag verification) are performed using constant-time functions from the `subtle` crate to protect against timing attacks.
 - **Secure Memory Management**: The implementation uses the `zeroize` crate to securely overwrite sensitive key material in memory as soon as it goes out of scope.
 
 ## 3. Cryptographic Construction
@@ -33,7 +34,7 @@ Quasor is a stateful AEAD built on the following primitives:
 The high-level process is as follows:
 
 1.  A master key `K` is derived from a password and salt using **Argon2id**.
-2.  A nonce `N` is derived via `N = BLAKE3(K, AD || Plaintext)`.
+2.  A nonce `N` is derived via `N = BLAKE3(K, len(AD) || AD || len(P) || P)`.
 3.  A SHAKE256 sponge is initialized by absorbing `K`, `N`, and `AD`.
 4.  The plaintext is processed sequentially, duplexing with the sponge to produce ciphertext. The sponge is automatically re-keyed every 1 MiB.
 5.  A final authentication tag `T` is squeezed from the sponge's state.
@@ -72,9 +73,13 @@ fn main() {
 
 The project is a standard Cargo package.
 
-### Run all unit and integration tests
+# Run all fast unit and integration tests
 
-`$ cargo test`
+`cargo test`
+
+# Run the slow, exhaustive property-based tests (requires patience)
+
+`cargo test -- --ignored`
 
 ## Forks
 

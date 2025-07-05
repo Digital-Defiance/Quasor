@@ -1,5 +1,6 @@
 use crate::sponge::Sponge;
 use argon2::{self, Argon2};
+use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 // Constants for the rekeying mechanism
@@ -63,7 +64,7 @@ impl Quasor {
 
         // Final verification of the SIV nonce
         let derived_nonce = self.derive_nonce(&plaintext, ad);
-        if derived_nonce.as_slice() != nonce {
+        if !bool::from(derived_nonce.as_slice().ct_eq(nonce)) {
             return Err(Error::InvalidTag);
         }
 
@@ -176,7 +177,7 @@ impl DecryptState {
 
     fn verify_tag(&mut self, tag: &[u8]) -> Result<(), Error> {
         let expected_tag = self.sponge.squeeze(32);
-        if tag == expected_tag.as_slice() {
+        if bool::from(tag.ct_eq(&expected_tag)) {
             Ok(())
         } else {
             Err(Error::InvalidTag)
