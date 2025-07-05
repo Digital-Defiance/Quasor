@@ -10,6 +10,10 @@ crate-type = ["staticlib", "rlib"]
 name = "quasor-repl"
 path = "src/main.rs"
 
+[[bench]]
+name = "benchmark"
+harness = false
+
 [dependencies]
 tiny-keccak = { version = "2.0.2", features = ["shake"] }
 blake3 = { version = "1.5.1", features = ["rayon"] }
