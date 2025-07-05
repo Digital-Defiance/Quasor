@@ -1,9 +1,17 @@
+// tests/advanced_tests.rs
+
 #[cfg(test)]
 mod tests {
-    use quasor::Quasor;
-
-    // Dependency for Chi-Squared test
+    use quasor::{Quasor, Error};
     use statrs::distribution::{ChiSquared, ContinuousCDF};
+
+    // A helper function to calculate the bit difference between two byte slices.
+    fn bit_difference(a: &[u8], b: &[u8]) -> usize {
+        a.iter()
+            .zip(b.iter())
+            .map(|(byte1, byte2)| (byte1 ^ byte2).count_ones() as usize)
+            .sum()
+    }
 
     #[test]
     fn test_ciphertext_randomness() {
@@ -105,4 +113,56 @@ mod tests {
             "Ciphertexts from slightly different passwords are the same"
         );
     }
+
+    // --- NEW CRYPTOGRAPHIC INTEGRITY TESTS ---
+
+    #[test]
+    fn test_differential_avalanche() {
+        let quasor = Quasor::from_raw_key([42; 32]);
+        let ad = b"differential_analysis";
+        let size = 1500;
+
+        // Fix for unused_mut warning
+        let p1 = vec![0u8; size];
+        let mut p2 = p1.clone();
+        p2[size / 2] ^= 0x01;
+
+        let (c1, _, _) = quasor.encrypt(&p1, ad);
+        let (c2, _, _) = quasor.encrypt(&p2, ad);
+
+        assert_ne!(c1, c2, "Ciphertexts should not be identical.");
+
+        let diff_bits = bit_difference(&c1, &c2);
+        let diff_ratio = diff_bits as f64 / (size * 8) as f64;
+
+        assert!(
+            (0.45..=0.55).contains(&diff_ratio),
+            "Avalanche effect is weak. Bit difference ratio is: {:.4}",
+            diff_ratio
+        );
+    }
+
+    #[test]
+    fn test_nonce_misuse_resistance() {
+        let quasor = Quasor::from_raw_key([7; 32]);
+        let ad = b"nonce_misuse_test";
+        let p1 = b"The first secret message.";
+        let p2 = b"A second, different secret message.";
+
+        let (c1, tag1, nonce1) = quasor.encrypt(p1, ad);
+        let (c2, tag2, _) = quasor.encrypt(p2, ad);
+
+        assert_eq!(quasor.decrypt(&nonce1, &c1, ad, &tag1).unwrap(), p1);
+
+        let result = quasor.decrypt(&nonce1, &c2, ad, &tag2);
+
+        match result {
+            Err(Error::InvalidTag) => {} // Correctly detected
+            Ok(_) => panic!("Nonce misuse was not detected! A plaintext was recovered."),
+            Err(e) => panic!("Unexpected error during nonce misuse test: {:?}", e),
+        }
+    }
+
+    // The forward secrecy test has been moved to a unit test in src/quasor.rs
+    // to allow it to access private internal state.
 }

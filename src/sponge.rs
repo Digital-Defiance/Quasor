@@ -2,9 +2,9 @@
 use tiny_keccak::{Hasher, Shake, Xof};
 use zeroize::Zeroize;
 
-// Add Clone to the derive list.
 #[derive(Clone)]
 pub struct Sponge {
+    // Reverted to private, as it's no longer needed by external tests
     state: Shake,
 }
 

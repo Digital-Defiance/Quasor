@@ -1,15 +1,13 @@
+// src/quasor.rs
+
 use crate::sponge::Sponge;
 use argon2::{self, Argon2};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-// Constants for the rekeying mechanism
-const REKEY_INTERVAL: usize = 1024 * 1024; // Rekey every 1MB
-const PARALLEL_THRESHOLD: usize = 1024 * 512; // Use parallel processing for SIV nonce on inputs > 512KB
-
-// --- OPTIMIZATION ---
-// Process data in larger chunks to reduce function call overhead and improve cache efficiency.
-// 1024 bytes is a good balance.
+// Constants
+const REKEY_INTERVAL: usize = 1024 * 1024;
+const PARALLEL_THRESHOLD: usize = 1024 * 512;
 const PROCESSING_CHUNK_SIZE: usize = 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -100,14 +98,14 @@ impl Quasor {
     }
 }
 
-// Internal state for encryption, securely zeroized on drop
+// Internal states remain private
 #[derive(ZeroizeOnDrop)]
 struct EncryptState {
     sponge: Sponge,
 }
 
 impl EncryptState {
-    fn new(key: &[u8; 32], nonce: &[u8; 16], ad: &[u8]) -> Self {
+    fn new(key: &[u8; 32], nonce: &[u8], ad: &[u8]) -> Self {
         let mut sponge = Sponge::new();
         sponge.absorb(key);
         sponge.absorb(nonce);
@@ -209,5 +207,40 @@ impl DecryptState {
         } else {
             Err(Error::InvalidTag)
         }
+    }
+}
+
+// --- UNIT TESTS ---
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_forward_secrecy_rekeying_unit() {
+        let key = [99; 32];
+        let quasor = Quasor::from_raw_key(key);
+        let ad = b"forward_secrecy_test";
+
+        let block1_size = REKEY_INTERVAL - 100;
+        let block2_size = 200;
+        let total_size = block1_size + block2_size;
+        let plaintext = vec![1u8; total_size];
+
+        let nonce = quasor.derive_nonce(&plaintext, ad);
+        let mut enc_state = EncryptState::new(&quasor.master_key, &nonce, ad);
+
+        let c_block1 = enc_state.process(&plaintext[0..block1_size]);
+        enc_state.process(&plaintext[block1_size..total_size]);
+
+        let state_after_rekey = enc_state.sponge.clone();
+        
+        let mut attack_dec_state = DecryptState { sponge: state_after_rekey };
+        let recovered_p_block1 = attack_dec_state.process(&c_block1);
+
+        assert_ne!(
+            recovered_p_block1,
+            &plaintext[0..block1_size],
+            "Forward Secrecy FAILED: Post-rekey state was able to decrypt pre-rekey data!"
+        );
     }
 }
