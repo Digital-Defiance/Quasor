@@ -73,13 +73,9 @@ fn main() {
 
 The project is a standard Cargo package.
 
-# Run all fast unit and integration tests
+# Run all unit and integration tests
 
 `cargo test`
-
-# Run the slow, exhaustive property-based tests (requires patience)
-
-`cargo test -- --ignored`
 
 ## Forks
 
