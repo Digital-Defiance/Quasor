@@ -84,5 +84,5 @@
 
   ## Forks
 
-  - https://github.com/JessicaMulein/Quasor
+  - [https://github.com/JessicaMulein/Quasor](https://github.com/JessicaMulein/Quasor)
     - [https://quasor.jessicamulein.com](https://quasor.jessicamulein.com/)
