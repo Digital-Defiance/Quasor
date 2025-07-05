@@ -8,8 +8,6 @@ mod tests {
     use rand::{RngCore, SeedableRng}; // Import the hex crate
 
     const REKEY_INTERVAL: usize = 1024 * 1024;
-    // This is the threshold used in quasor.rs to trigger parallel SIV hashing.
-    const PARALLEL_THRESHOLD: usize = 1024 * 512;
 
     // Configuration for proptest to silence warnings
     fn proptest_config() -> Config {
@@ -161,20 +159,18 @@ mod tests {
         );
     }
 
-    // --- Rekeying and Parallelism Tests ---
+    // --- Rekeying and Boundary Condition Tests ---
 
     #[test]
-    fn test_parallel_siv_derivation() {
-        let quasor = Quasor::new(b"parallel_password", b"parallel_salt_123").unwrap();
-        // Use a message large enough to trigger parallel SIV hashing
-        let mut message = vec![0u8; PARALLEL_THRESHOLD + 1];
-        let mut rng = StdRng::from_seed([42; 32]);
+    fn test_message_at_rekey_boundary() {
+        let quasor = Quasor::new(b"boundary_password", b"boundary_salt_long").unwrap();
+        let mut message = vec![0u8; REKEY_INTERVAL];
+        let mut rng = StdRng::from_seed([101; 32]);
         rng.fill_bytes(&mut message);
-        let ad = b"parallel_ad";
+        let ad = b"boundary_ad";
 
         let (ct, tag, nonce) = quasor.encrypt(&message, ad);
         let result = quasor.decrypt(&nonce, &ct, ad, &tag);
-
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), message);
     }

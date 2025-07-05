@@ -1,0 +1,4 @@
+# This file is located at: C:\Users\jessi\source\repos\quasor\.cargo\config.toml
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
