@@ -9,13 +9,14 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
 
 [dependencies.quasor]
 path = ".."
 
 [[bin]]
-name = "fuzz_quasor"
-path = "fuzz_targets/fuzz_quasor.rs"
+name = "fuzz_quasor_structured"
+path = "fuzz_targets/fuzz_quasor_structured.rs"
 test = false
 doc = false
 bench = false

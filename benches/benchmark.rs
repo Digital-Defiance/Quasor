@@ -1,15 +1,16 @@
 use aes_gcm::aead::{generic_array::GenericArray, Aead, KeyInit};
 use aes_gcm::Aes256Gcm;
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use quasor::Quasor;
-use rand::{rngs::OsRng, RngCore};
+use rand::{RngCore, rng};
+use std::hint::black_box;
 use tiny_keccak::{Hasher, Shake};
 
 fn benchmark_aead_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("AEAD Comparison");
     let mut buffer = vec![0u8; 1024 * 128]; // 128KB
-    OsRng.fill_bytes(&mut buffer);
+    rng().fill_bytes(&mut buffer);
 
     let ad = b"comparative_benchmark";
 
@@ -55,7 +56,7 @@ fn benchmark_siv_nonce_derivation(c: &mut Criterion) {
 
     for &size in &[1024, 128 * 1024, 2 * 1024 * 1024] {
         let mut buffer = vec![0u8; size];
-        OsRng.fill_bytes(&mut buffer);
+        rng().fill_bytes(&mut buffer);
 
         group.throughput(Throughput::Bytes(size as u64));
         group.bench_with_input(
@@ -81,7 +82,7 @@ fn benchmark_encryption(c: &mut Criterion) {
     // Test a wider range of sizes to see performance scaling and rekeying impact
     for &size in &[1024, 128 * 1024, 1024 * 1024, 4 * 1024 * 1024] {
         let mut buffer = vec![0u8; size];
-        OsRng.fill_bytes(&mut buffer);
+        rng().fill_bytes(&mut buffer);
 
         group.throughput(Throughput::Bytes(size as u64));
         group.bench_with_input(format!("Encrypt {} bytes", size), &buffer, |b, buf| {
@@ -99,7 +100,7 @@ fn benchmark_decryption(c: &mut Criterion) {
 
     for &size in &[1024, 128 * 1024, 1024 * 1024, 4 * 1024 * 1024] {
         let mut buffer = vec![0u8; size];
-        OsRng.fill_bytes(&mut buffer);
+        rng().fill_bytes(&mut buffer);
 
         // Pre-encrypt the data so we are only benchmarking decryption
         let (ciphertext, tag, nonce) = quasor.encrypt(&buffer, ad);
@@ -119,7 +120,7 @@ fn benchmark_decryption(c: &mut Criterion) {
 fn benchmark_shake256(c: &mut Criterion) {
     let mut group = c.benchmark_group("SHAKE256 Sponge");
     let mut input = [0u8; 1024];
-    OsRng.fill_bytes(&mut input);
+    rng().fill_bytes(&mut input);
 
     group.throughput(Throughput::Bytes(input.len() as u64));
     group.bench_function("Absorb 1KB", |b| {
@@ -133,7 +134,7 @@ fn benchmark_shake256(c: &mut Criterion) {
 fn benchmark_blake3(c: &mut Criterion) {
     let mut group = c.benchmark_group("BLAKE3 Hash");
     let mut input = [0u8; 1024 * 1024]; // 1MB
-    OsRng.fill_bytes(&mut input);
+    rng().fill_bytes(&mut input);
 
     group.throughput(Throughput::Bytes(input.len() as u64));
     group.bench_function("Hash 1MB", |b| {
