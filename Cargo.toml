@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/quasor", "crates/quasor-repl"]
+members = ["crates/quasor", "crates/quasor-repl", "fuzz"]
 
 [workspace.dependencies]
 tiny-keccak = { version = "2.0.2", features = ["shake"] }
