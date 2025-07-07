@@ -1,5 +1,6 @@
 // src/lib.rs
 
+mod constants;
 mod quasor;
 mod sponge;
 

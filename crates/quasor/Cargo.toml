@@ -1,6 +1,6 @@
 [package]
 name = "quasor"
-version = "6.1.1"
+version = "6.1.2"
 edition = "2021"
 description = "A high-security AEAD based on a Duplex Sponge construction with SHAKE256, Argon2id, and BLAKE3."
 readme = "README.md"

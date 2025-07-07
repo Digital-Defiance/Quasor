@@ -197,15 +197,15 @@ mod tests {
     fn known_answer_test() {
         // These values are generated once from a trusted version of the code.
         // They ensure that any future code changes do not alter the cryptographic output.
-        // NOTE: These values were updated for the v6.1 performance optimizations.
+        // NOTE: These values were updated for the v6.1 domain separation implementation.
         let password = b"QuasorKATPassword";
         let salt = b"QuasorKATSalt123";
         let ad = b"KnownAnswerTestAD";
         let plaintext = b"This is the official test vector for the Quasor AEAD.";
 
         let expected_nonce_hex = "27eef70c8d9d45cb5a60ff807ad52351";
-        let expected_ciphertext_hex = "337da29131910f4b0e392190aeb19d05c1350bfddc063033fffb167031bbfab5fd8e12a95b96ec6880d57d4e5ec70f7886c8d75eb5";
-        let expected_tag_hex = "888abc42c2bbbcdf535d668f452a1050d3ca2780b6e888a7a0549fbffef4fac7";
+        let expected_ciphertext_hex = "54b913b157585bf03e8167c7247b8d52ae47932165b3d0ea0cb46016fa8ded9606ec36694bdf001353feb1bc0de70b5e1864b900b8";
+        let expected_tag_hex = "417cacc7a98933794dd8923f8b96cbf35982aa3e19af07ec7b858a7ed637a3dc";
 
         let quasor = Quasor::new(password, salt).unwrap();
         let (ciphertext, tag, nonce) = quasor.encrypt(plaintext, ad);

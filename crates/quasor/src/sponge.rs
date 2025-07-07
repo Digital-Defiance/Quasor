@@ -4,7 +4,6 @@ use zeroize::Zeroize;
 
 #[derive(Clone)]
 pub struct Sponge {
-    // Reverted to private, as it's no longer needed by external tests
     state: Shake,
 }
 
@@ -23,6 +22,14 @@ impl Sponge {
         let mut out = vec![0u8; out_len];
         self.state.squeeze(&mut out);
         out
+    }
+
+    /// Create a new sponge with the same state for separate operations
+    /// This avoids duplex transition issues in tiny-keccak
+    pub fn fork(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+        }
     }
 }
 

@@ -1,12 +1,13 @@
 // src/quasor.rs
 
+use crate::constants::*;
 use crate::sponge::Sponge;
 use argon2::{self, Argon2};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 // Constants
-const REKEY_INTERVAL: usize = 1024 * 1024;
+const REKEY_INTERVAL: usize = 64 * 1024; // 64 KiB as per SPEC v6.1
 const PARALLEL_THRESHOLD: usize = 1024 * 512;
 const PROCESSING_CHUNK_SIZE: usize = 1024;
 
@@ -50,7 +51,7 @@ impl Quasor {
         let mut enc_state = EncryptState::new(&self.master_key, &nonce, ad);
         let ciphertext = enc_state.process(plaintext);
         let tag = enc_state.finalize();
-        (ciphertext, tag, nonce.to_vec())
+        (ciphertext, tag.to_vec(), nonce.to_vec())
     }
 
     /// Decrypts data using the derived master key.
@@ -98,111 +99,164 @@ impl Quasor {
     }
 }
 
-// Internal states remain private
-#[derive(ZeroizeOnDrop)]
-struct EncryptState {
+pub struct EncryptState {
     sponge: Sponge,
+    rekey_counter: u64,
 }
 
 impl EncryptState {
-    fn new(key: &[u8; 32], nonce: &[u8], ad: &[u8]) -> Self {
+    pub fn new(key: &[u8], nonce: &[u8], ad: &[u8]) -> Self {
         let mut sponge = Sponge::new();
+
+        // Domain separation for initialization
+        sponge.absorb(DOMAIN_INIT);
         sponge.absorb(key);
         sponge.absorb(nonce);
         sponge.absorb(ad);
-        Self { sponge }
+
+        Self {
+            sponge,
+            rekey_counter: 0,
+        }
     }
 
-    // --- OPTIMIZATION ---
-    // The `process` method has been rewritten to be more efficient.
-    fn process(&mut self, plaintext: &[u8]) -> Vec<u8> {
+    pub fn process(&mut self, plaintext: &[u8]) -> Vec<u8> {
         let mut ciphertext = Vec::with_capacity(plaintext.len());
         let mut bytes_processed_since_rekey = 0;
 
-        for p_chunk in plaintext.chunks(PROCESSING_CHUNK_SIZE) {
-            // Squeeze a keystream of the same size as the chunk.
-            let keystream = self.sponge.squeeze(p_chunk.len());
-            
-            // XOR the plaintext chunk with the keystream to produce the ciphertext chunk.
-            // This avoids iterating byte-by-byte.
-            let c_chunk: Vec<u8> = p_chunk
-                .iter()
-                .zip(keystream.iter())
-                .map(|(p, k)| p ^ k)
-                .collect();
-            
-            // Absorb the original plaintext chunk.
-            self.sponge.absorb(p_chunk);
-            ciphertext.extend_from_slice(&c_chunk);
+        // Domain separation for encryption
+        self.sponge.absorb(DOMAIN_ENCRYPT);
 
-            bytes_processed_since_rekey += p_chunk.len();
+        // Process plaintext in chunks, using separate sponges to avoid duplex issues
+        for chunk in plaintext.chunks(PROCESSING_CHUNK_SIZE) {
+            // Fork the sponge state for squeezing keystream
+            let mut squeeze_sponge = self.sponge.fork();
+            let keystream = squeeze_sponge.squeeze(chunk.len());
 
-            // Check if it's time to rekey.
+            // XOR with plaintext to produce ciphertext
+            let mut cipher_chunk = Vec::with_capacity(chunk.len());
+            for (p, k) in chunk.iter().zip(keystream.iter()) {
+                cipher_chunk.push(p ^ k);
+            }
+
+            // Continue with the original sponge for absorbing plaintext
+            self.sponge.absorb(chunk);
+            ciphertext.extend_from_slice(&cipher_chunk);
+
+            bytes_processed_since_rekey += chunk.len();
+
             if bytes_processed_since_rekey >= REKEY_INTERVAL {
-                let new_key = self.sponge.squeeze(32);
-                self.sponge.absorb(&new_key);
+                self.perform_rekey();
                 bytes_processed_since_rekey = 0;
             }
         }
+
         ciphertext
     }
 
-    fn finalize(&mut self) -> Vec<u8> {
-        self.sponge.squeeze(32)
+    fn perform_rekey(&mut self) {
+        // Domain separation for rekeying
+        self.sponge.absorb(DOMAIN_REKEY);
+        self.sponge.absorb(&self.rekey_counter.to_le_bytes());
+
+        // Fork sponge for squeezing ephemeral key to avoid duplex transition issues
+        let mut squeeze_sponge = self.sponge.fork();
+        let new_key = squeeze_sponge.squeeze(MASTER_KEY_SIZE);
+
+        // Continue with original sponge for absorbing the ephemeral key
+        self.sponge.absorb(&new_key);
+
+        self.rekey_counter += 1;
+    }
+
+    pub fn finalize(&mut self) -> [u8; TAG_SIZE] {
+        // Domain separation for authentication
+        self.sponge.absorb(DOMAIN_AUTH);
+
+        let tag_vec = self.sponge.squeeze(TAG_SIZE);
+        let mut tag = [0u8; TAG_SIZE];
+        tag.copy_from_slice(&tag_vec);
+        tag
     }
 }
 
-// Internal state for decryption
-#[derive(ZeroizeOnDrop)]
-struct DecryptState {
+pub struct DecryptState {
     sponge: Sponge,
+    rekey_counter: u64,
 }
 
 impl DecryptState {
-    fn new(key: &[u8; 32], nonce: &[u8], ad: &[u8]) -> Self {
+    pub fn new(key: &[u8], nonce: &[u8], ad: &[u8]) -> Self {
         let mut sponge = Sponge::new();
+
+        // Domain separation for initialization
+        sponge.absorb(DOMAIN_INIT);
         sponge.absorb(key);
         sponge.absorb(nonce);
         sponge.absorb(ad);
-        Self { sponge }
+
+        Self {
+            sponge,
+            rekey_counter: 0,
+        }
     }
 
-    // --- OPTIMIZATION ---
-    // The `process` method has been rewritten to mirror the encryption optimization.
-    fn process(&mut self, ciphertext: &[u8]) -> Vec<u8> {
+    pub fn process(&mut self, ciphertext: &[u8]) -> Vec<u8> {
         let mut plaintext = Vec::with_capacity(ciphertext.len());
         let mut bytes_processed_since_rekey = 0;
 
-        for c_chunk in ciphertext.chunks(PROCESSING_CHUNK_SIZE) {
-            // Squeeze a keystream of the same size as the chunk.
-            let keystream = self.sponge.squeeze(c_chunk.len());
-            
-            // XOR the ciphertext chunk with the keystream to produce the plaintext chunk.
-            let p_chunk: Vec<u8> = c_chunk
-                .iter()
-                .zip(keystream.iter())
-                .map(|(c, k)| c ^ k)
-                .collect();
+        // Domain separation for encryption
+        self.sponge.absorb(DOMAIN_ENCRYPT);
 
-            // Absorb the recovered plaintext chunk.
-            self.sponge.absorb(&p_chunk);
-            plaintext.extend_from_slice(&p_chunk);
+        // Process ciphertext in chunks, using separate sponges to avoid duplex issues
+        for chunk in ciphertext.chunks(PROCESSING_CHUNK_SIZE) {
+            // Fork the sponge state for squeezing keystream
+            let mut squeeze_sponge = self.sponge.fork();
+            let keystream = squeeze_sponge.squeeze(chunk.len());
 
-            bytes_processed_since_rekey += c_chunk.len();
+            // XOR with ciphertext to recover plaintext
+            let mut plain_chunk = Vec::with_capacity(chunk.len());
+            for (c, k) in chunk.iter().zip(keystream.iter()) {
+                plain_chunk.push(c ^ k);
+            }
 
-            // Check if it's time to rekey.
+            // Continue with the original sponge for absorbing plaintext
+            self.sponge.absorb(&plain_chunk);
+            plaintext.extend_from_slice(&plain_chunk);
+
+            bytes_processed_since_rekey += chunk.len();
+
             if bytes_processed_since_rekey >= REKEY_INTERVAL {
-                let new_key = self.sponge.squeeze(32);
-                self.sponge.absorb(&new_key);
+                self.perform_rekey();
                 bytes_processed_since_rekey = 0;
             }
         }
+
         plaintext
     }
 
-    fn verify_tag(&mut self, tag: &[u8]) -> Result<(), Error> {
-        let expected_tag = self.sponge.squeeze(32);
-        if bool::from(tag.ct_eq(&expected_tag)) {
+    fn perform_rekey(&mut self) {
+        // Domain separation for rekeying
+        self.sponge.absorb(DOMAIN_REKEY);
+        self.sponge.absorb(&self.rekey_counter.to_le_bytes());
+
+        // Fork sponge for squeezing ephemeral key to avoid duplex transition issues
+        let mut squeeze_sponge = self.sponge.fork();
+        let new_key = squeeze_sponge.squeeze(MASTER_KEY_SIZE);
+
+        // Continue with original sponge for absorbing the ephemeral key
+        self.sponge.absorb(&new_key);
+
+        self.rekey_counter += 1;
+    }
+
+    pub fn verify_tag(&mut self, tag: &[u8]) -> Result<(), Error> {
+        // Domain separation for authentication
+        self.sponge.absorb(DOMAIN_AUTH);
+
+        let expected_tag_vec = self.sponge.squeeze(TAG_SIZE);
+
+        if bool::from(expected_tag_vec.as_slice().ct_eq(tag)) {
             Ok(())
         } else {
             Err(Error::InvalidTag)
@@ -233,8 +287,11 @@ mod tests {
         enc_state.process(&plaintext[block1_size..total_size]);
 
         let state_after_rekey = enc_state.sponge.clone();
-        
-        let mut attack_dec_state = DecryptState { sponge: state_after_rekey };
+
+        let mut attack_dec_state = DecryptState {
+            sponge: state_after_rekey,
+            rekey_counter: 0,
+        };
         let recovered_p_block1 = attack_dec_state.process(&c_block1);
 
         assert_ne!(
