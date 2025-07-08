@@ -1,6 +1,6 @@
 - # Quasor: A High-Security AEAD
 
-  **Version 6.1**
+  **Version 6.1.3**
 
   ## 1. Overview
 
@@ -16,6 +16,7 @@
   - **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism using a keyed BLAKE3 hash. The nonce is derived deterministically from the message and associated data.
   - **Forward Secrecy & Key Erasure**: An automatic **rekeying** mechanism is integrated into the duplexing process. After every 1 MiB of data, the sponge's internal state is used to generate a new key, and the old key material is cryptographically erased.
   - **Memory-Hard Key Derivation**: Uses **Argon2id** with its recommended secure defaults to derive the master encryption key from a user-provided password.
+  - **Streaming API**: A chunk-based processing API for large files to minimize memory usage.
   - **Side-Channel Resistant**: Critical comparisons (e.g., tag verification) are performed using constant-time functions from the `subtle` crate to protect against timing attacks.
   - **Secure Memory Management**: The implementation uses the `zeroize` crate to securely overwrite sensitive key material in memory as soon as it goes out of scope.
 
@@ -84,10 +85,10 @@
 
 ## Forks
 
-  - [https://github.com/JessicaMulein/Quasor](https://github.com/JessicaMulein/Quasor)
-    - [https://quasor.jessicamulein.com](https://quasor.jessicamulein.com/)
+- [https://github.com/JessicaMulein/Quasor](https://github.com/JessicaMulein/Quasor)
+  - [https://quasor.jessicamulein.com](https://quasor.jessicamulein.com/)
 
 ## Other versions
 
-  - TypeScript [https://github.com/Digital-Defiance/Quasor-TS](https://github.com/Digital-Defiance/Quasor-TS)
-    - and its fork [https://github.com/JessicaMulein/Quasor-TS](https://github.com/JessicaMulein/Quasor-TS)
+- TypeScript [https://github.com/Digital-Defiance/Quasor-TS](https://github.com/Digital-Defiance/Quasor-TS)
+  - and its fork [https://github.com/JessicaMulein/Quasor-TS](https://github.com/JessicaMulein/Quasor-TS)

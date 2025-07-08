@@ -1,6 +1,6 @@
 - # Quasor: A High-Security AEAD
 
-  **Version 6.1**
+  **Version 6.1.3**
 
   ## 1. Overview
 
@@ -16,6 +16,7 @@
   - **Nonce-Misuse Resistance**: Implements a **Synthetic Initialization Vector (SIV)** mechanism using a keyed BLAKE3 hash. The nonce is derived deterministically from the message and associated data.
   - **Forward Secrecy & Key Erasure**: An automatic **rekeying** mechanism is integrated into the duplexing process. After every 1 MiB of data, the sponge's internal state is used to generate a new key, and the old key material is cryptographically erased.
   - **Memory-Hard Key Derivation**: Uses **Argon2id** with its recommended secure defaults to derive the master encryption key from a user-provided password.
+  - **Streaming API**: A chunk-based processing API for large files to minimize memory usage.
   - **Side-Channel Resistant**: Critical comparisons (e.g., tag verification) are performed using constant-time functions from the `subtle` crate to protect against timing attacks.
   - **Secure Memory Management**: The implementation uses the `zeroize` crate to securely overwrite sensitive key material in memory as soon as it goes out of scope.
 
@@ -64,6 +65,50 @@
 
       assert!(result.is_ok());
       assert_eq!(result.unwrap(), plaintext);
+  }
+  ```
+
+  ### 4.1. Streaming API Usage
+
+  For large files, a streaming API is available. This allows you to process data in chunks, which is useful for applications with memory constraints.
+
+  **Note:** The entire plaintext is required upfront for the encryption stream to derive the nonce. The encryption of the data itself can then be done in a streaming fashion.
+
+  ```rust
+  use quasor::Quasor;
+
+  fn main() {
+      let quasor = Quasor::new(b"a_very_strong_password", b"a_unique_salt_for_this_user").unwrap();
+      let plaintext = b"This is a very long message that we want to stream.";
+      let associated_data = b"streaming_message_id:67890";
+
+      // --- Streaming Encryption ---
+      let mut encrypt_stream = quasor.create_encrypt_stream(plaintext, associated_data);
+      encrypt_stream.init(); // Must be called first!
+
+      let nonce = encrypt_stream.get_nonce().unwrap().to_vec();
+
+      // Process plaintext in chunks
+      let chunk1 = &plaintext[0..20];
+      let chunk2 = &plaintext[20..];
+      let c_chunk1 = encrypt_stream.process(chunk1).unwrap();
+      let c_chunk2 = encrypt_stream.process(chunk2).unwrap();
+
+      let tag = encrypt_stream.finalize().unwrap().to_vec();
+      let ciphertext = [c_chunk1.as_slice(), c_chunk2.as_slice()].concat();
+
+      // --- Streaming Decryption ---
+      let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, associated_data, &tag);
+
+      // Process ciphertext in chunks
+      let p_chunk1 = decrypt_stream.process(&ciphertext[0..c_chunk1.len()]);
+      let p_chunk2 = decrypt_stream.process(&ciphertext[c_chunk1.len()..]);
+
+      let result = decrypt_stream.finalize();
+      assert!(result.is_ok());
+
+      let decrypted_plaintext = [p_chunk1.as_slice(), p_chunk2.as_slice()].concat();
+      assert_eq!(decrypted_plaintext, plaintext);
   }
   ```
 

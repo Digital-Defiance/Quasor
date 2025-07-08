@@ -329,4 +329,150 @@ mod tests {
             prop_assert!(result.is_err(), "Decryption should fail on tampered ciphertext");
         }
     }
+
+    // --- Streaming API Tests ---
+
+    #[test]
+    fn test_streaming_encrypt_decrypt_roundtrip() {
+        let quasor = Quasor::new(b"streaming_password", b"streaming_salt").unwrap();
+        let plaintext = b"This is a streaming test message.";
+        let ad = b"streaming_ad";
+        let chunk1 = &plaintext[0..10];
+        let chunk2 = &plaintext[10..];
+
+        // --- Encrypt ---
+        let mut encrypt_stream = quasor.create_encrypt_stream(plaintext, ad);
+        encrypt_stream.init();
+        let nonce = encrypt_stream.get_nonce().unwrap().to_vec();
+
+        let c_chunk1 = encrypt_stream.process(chunk1).unwrap();
+        let c_chunk2 = encrypt_stream.process(chunk2).unwrap();
+        let tag = encrypt_stream.finalize().unwrap().to_vec();
+
+        // --- Decrypt ---
+        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        let p_chunk1 = decrypt_stream.process(&c_chunk1);
+        let p_chunk2 = decrypt_stream.process(&c_chunk2);
+        let result = decrypt_stream.finalize();
+
+        assert!(result.is_ok());
+
+        let decrypted_plaintext = [p_chunk1.as_slice(), p_chunk2.as_slice()].concat();
+
+        assert_eq!(decrypted_plaintext, plaintext);
+    }
+
+    #[test]
+    fn test_streaming_long_message_with_rekeys() {
+        let password = b"LongStreamTestPassword";
+        let salt = b"LongStreamTestSalt123";
+        let ad = b"LongStreamTestAD";
+
+        let message_length = REKEY_INTERVAL * 2 + 512;
+        let plaintext = make_vector(message_length);
+
+        let quasor = Quasor::new(password, salt).unwrap();
+
+        // Encrypt using the original method to get expected values
+        let (expected_ciphertext, expected_tag, expected_nonce) = quasor.encrypt(&plaintext, ad);
+
+        // --- Encrypt Stream ---
+        let mut encrypt_stream = quasor.create_encrypt_stream(&plaintext, ad);
+        encrypt_stream.init();
+        let nonce = encrypt_stream.get_nonce().unwrap().to_vec();
+
+        let chunk_size = 100 * 1024; // 100 KiB chunks
+        let mut ciphertext_chunks = Vec::new();
+        for chunk in plaintext.chunks(chunk_size) {
+            ciphertext_chunks.push(encrypt_stream.process(chunk).unwrap());
+        }
+        let tag = encrypt_stream.finalize().unwrap().to_vec();
+
+        let ciphertext = ciphertext_chunks.concat();
+
+        assert_eq!(nonce, expected_nonce);
+        assert_eq!(tag, expected_tag);
+        assert_eq!(ciphertext, expected_ciphertext);
+
+        // --- Decrypt Stream ---
+        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        let mut plaintext_chunks = Vec::new();
+        for chunk in ciphertext.chunks(chunk_size) {
+            plaintext_chunks.push(decrypt_stream.process(chunk));
+        }
+        let result = decrypt_stream.finalize();
+        assert!(result.is_ok());
+
+        let decrypted_plaintext = plaintext_chunks.concat();
+
+        assert_eq!(decrypted_plaintext, plaintext);
+    }
+
+    #[test]
+    fn test_streaming_fail_process_before_init() {
+        let quasor = Quasor::from_raw_key([1; 32]);
+        let mut encrypt_stream = quasor.create_encrypt_stream(&[0; 10], b"");
+        let result = encrypt_stream.process(&[0; 5]);
+        assert!(matches!(result, Err(quasor::Error::InvalidState)));
+    }
+
+    #[test]
+    fn test_streaming_fail_finalize_before_init() {
+        let quasor = Quasor::from_raw_key([1; 32]);
+        let mut encrypt_stream = quasor.create_encrypt_stream(&[0; 10], b"");
+        let result = encrypt_stream.finalize();
+        assert!(matches!(result, Err(quasor::Error::InvalidState)));
+    }
+
+    #[test]
+    fn test_streaming_fail_get_nonce_before_init() {
+        let quasor = Quasor::from_raw_key([1; 32]);
+        let encrypt_stream = quasor.create_encrypt_stream(&[0; 10], b"");
+        let result = encrypt_stream.get_nonce();
+        assert!(matches!(result, Err(quasor::Error::InvalidState)));
+    }
+
+    #[test]
+    fn test_streaming_fail_wrong_tag() {
+        let quasor = Quasor::new(b"streaming_password", b"streaming_salt").unwrap();
+        let plaintext = b"This is a streaming test message.";
+        let ad = b"streaming_ad";
+
+        let mut encrypt_stream = quasor.create_encrypt_stream(plaintext, ad);
+        encrypt_stream.init();
+        let nonce = encrypt_stream.get_nonce().unwrap().to_vec();
+        let ciphertext = encrypt_stream.process(plaintext).unwrap();
+        let mut tag = encrypt_stream.finalize().unwrap();
+
+        // Corrupt the tag
+        tag[0] ^= 0xff;
+
+        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        decrypt_stream.process(&ciphertext);
+        let result = decrypt_stream.finalize();
+        assert!(matches!(result, Err(quasor::Error::InvalidTag)));
+    }
+
+    #[test]
+    fn test_streaming_fail_bit_flipped_ciphertext() {
+        let quasor = Quasor::new(b"bitflip_password", b"bitflip_salt_long").unwrap();
+        let msg = b"flip test message";
+        let ad = b"flip-meta";
+
+        let mut encrypt_stream = quasor.create_encrypt_stream(msg, ad);
+        encrypt_stream.init();
+        let nonce = encrypt_stream.get_nonce().unwrap().to_vec();
+        let mut ciphertext = encrypt_stream.process(msg).unwrap();
+        let tag = encrypt_stream.finalize().unwrap();
+
+        // Flip a bit in the ciphertext
+        if !ciphertext.is_empty() {
+            ciphertext[0] ^= 0x01;
+        }
+
+        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        decrypt_stream.process(&ciphertext);
+        let result = decrypt_stream.finalize();
+        assert!(matches!(result, Err(quasor::Error::InvalidTag)));
+    }
 }
