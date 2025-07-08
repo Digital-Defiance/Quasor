@@ -19,6 +19,16 @@ mod tests {
         }
     }
 
+    fn make_vector(len: usize) -> Vec<u8> {
+        let mut vec = vec![0u8; len];
+        let mut i = 0;
+        while i < len {
+            vec[i] = (i % 256) as u8;
+            i += 1;
+        }
+        vec
+    }
+
     // --- Standard Correctness and Failure Tests ---
 
     #[test]
@@ -230,6 +240,57 @@ mod tests {
         let result = quasor.decrypt(&nonce, &ciphertext, ad, &tag);
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), plaintext);
+    }
+
+    #[test]
+    fn long_message_test_vector() {
+        // Test vector for long messages spanning at least 2 rekey intervals
+        // This creates a known test vector that will help detect any future changes
+        // to the algorithm's behavior with long messages and rekeying
+        let password = b"LongMessageTestPassword";
+        let salt = b"LongMessageTestSalt123";
+        let ad = b"LongMessageTestAD";
+
+        // Create a message that spans at least 2 rekey intervals
+        let message_length = REKEY_INTERVAL * 2 + 512; // 2,097,664 bytes
+        let plaintext = make_vector(message_length);
+
+        let quasor = Quasor::new(password, salt).unwrap();
+        let (ciphertext, tag, nonce) = quasor.encrypt(&plaintext, ad);
+
+        // Expected values - these will be generated the first time this test runs
+        // and then verified in subsequent runs to ensure algorithm stability
+        let expected_nonce_hex = "7a2ec41c0f7b905b16eed12bf54f306e";
+        let expected_tag_hex = "9995b35b9648a1a3d9fb61963d6c559425bf6cb64dba429e17161fd94e237fff";
+        let expected_ciphertext_first_64_hex = "8a63382192f6b621421fa73a25c50b85ead747f3847fed8e88704677581689bb085b67b23e870c9eebf024ebb5c3b7e332e9e2f51e1e801fbd5b044e3c51d74f";
+        let expected_ciphertext_last_64_hex = "931e0c8cb8e8e98f03e8579e71ae1db562f2086292744c620ad95837ac7f5fe4d581c2a007e997841ef7c95580c620d1d1dfca9b197603856708d412a025e3cc";
+
+        // Verify the test vector values match expected results
+        assert_eq!(
+            hex::encode(&nonce),
+            expected_nonce_hex,
+            "Long message nonce does not match test vector"
+        );
+        assert_eq!(
+            hex::encode(&tag),
+            expected_tag_hex,
+            "Long message tag does not match test vector"
+        );
+        assert_eq!(
+            hex::encode(&ciphertext[..64]),
+            expected_ciphertext_first_64_hex,
+            "Long message ciphertext first 64 bytes do not match test vector"
+        );
+        assert_eq!(
+            hex::encode(&ciphertext[ciphertext.len().saturating_sub(64)..]),
+            expected_ciphertext_last_64_hex,
+            "Long message ciphertext last 64 bytes do not match test vector"
+        );
+
+        // Verify decryption works correctly
+        let result = quasor.decrypt(&nonce, &ciphertext, ad, &tag);
+        assert!(result.is_ok(), "Long message decryption failed");
+        assert_eq!(result.unwrap(), plaintext, "Long message roundtrip failed");
     }
 
     // --- Property-Based Tests ---
