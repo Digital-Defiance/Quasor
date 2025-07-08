@@ -82,7 +82,12 @@
   cargo bench
   ```
 
-  ## Forks
+## Forks
 
   - [https://github.com/JessicaMulein/Quasor](https://github.com/JessicaMulein/Quasor)
     - [https://quasor.jessicamulein.com](https://quasor.jessicamulein.com/)
+
+## Other versions
+
+  - TypeScript [https://github.com/Digital-Defiance/Quasor-TS](https://github.com/Digital-Defiance/Quasor-TS)
+    - and its fork [https://github.com/JessicaMulein/Quasor-TS](https://github.com/JessicaMulein/Quasor-TS)
