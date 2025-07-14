@@ -7,7 +7,7 @@ mod tests {
     use rand::rngs::StdRng;
     use rand::{RngCore, SeedableRng}; // Import the hex crate
 
-    const REKEY_INTERVAL: usize = 1024 * 1024;
+    const REKEY_INTERVAL: usize = 64 * 1024;
 
     // Configuration for proptest to silence warnings
     fn proptest_config() -> Config {
@@ -214,8 +214,8 @@ mod tests {
         let plaintext = b"This is the official test vector for the Quasor AEAD.";
 
         let expected_nonce_hex = "27eef70c8d9d45cb5a60ff807ad52351";
-        let expected_ciphertext_hex = "54b913b157585bf03e8167c7247b8d52ae47932165b3d0ea0cb46016fa8ded9606ec36694bdf001353feb1bc0de70b5e1864b900b8";
-        let expected_tag_hex = "417cacc7a98933794dd8923f8b96cbf35982aa3e19af07ec7b858a7ed637a3dc";
+        let expected_ciphertext_hex = "cd0c3805733778e82696b1dbe362b30aef3bc3c81fa91da23a665305378d88c2ce1b1d0a98c6fe11bff46552e0109db25929345085";
+        let expected_tag_hex = "bba0157962302785ebcd457b5bdb11b7c2586027da222ae089261501583a4008";
 
         let quasor = Quasor::new(password, salt).unwrap();
         let (ciphertext, tag, nonce) = quasor.encrypt(plaintext, ad);
@@ -260,10 +260,10 @@ mod tests {
 
         // Expected values - these will be generated the first time this test runs
         // and then verified in subsequent runs to ensure algorithm stability
-        let expected_nonce_hex = "7a2ec41c0f7b905b16eed12bf54f306e";
-        let expected_tag_hex = "9995b35b9648a1a3d9fb61963d6c559425bf6cb64dba429e17161fd94e237fff";
-        let expected_ciphertext_first_64_hex = "8a63382192f6b621421fa73a25c50b85ead747f3847fed8e88704677581689bb085b67b23e870c9eebf024ebb5c3b7e332e9e2f51e1e801fbd5b044e3c51d74f";
-        let expected_ciphertext_last_64_hex = "931e0c8cb8e8e98f03e8579e71ae1db562f2086292744c620ad95837ac7f5fe4d581c2a007e997841ef7c95580c620d1d1dfca9b197603856708d412a025e3cc";
+        let expected_nonce_hex = "d02c5d280d85185670fec5441e0be924";
+        let expected_tag_hex = "1056f992cca6dd23d0d29b10dda422739af8422070ac98efd87bd4c8121174cf";
+        let expected_ciphertext_first_64_hex = "e9f6dc1a4fd9cd98990048983ff908e568f3b462590ed18cd20ad9709b758046470c4f07585d89425f6ae0c6cb9a0c1b786e3960e1d492949657eee58ce3cfd1";
+        let expected_ciphertext_last_64_hex = "ee69e0b6d9a257d5e4c39e69ed4327c17f70cbc39cfa998ab777f6c83506ea7be35de4e0b8ddf9fee025abdb5e135bc40d7a027a40027048fc194fb36536c367";
 
         // Verify the test vector values match expected results
         assert_eq!(
@@ -350,7 +350,8 @@ mod tests {
         let tag = encrypt_stream.finalize().unwrap().to_vec();
 
         // --- Decrypt ---
-        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        let mut decrypt_stream =
+            quasor.create_decrypt_stream(&nonce, ad, &tag, plaintext.len() as u64);
         let p_chunk1 = decrypt_stream.process(&c_chunk1);
         let p_chunk2 = decrypt_stream.process(&c_chunk2);
         let result = decrypt_stream.finalize();
@@ -395,7 +396,8 @@ mod tests {
         assert_eq!(ciphertext, expected_ciphertext);
 
         // --- Decrypt Stream ---
-        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        let mut decrypt_stream =
+            quasor.create_decrypt_stream(&nonce, ad, &tag, plaintext.len() as u64);
         let mut plaintext_chunks = Vec::new();
         for chunk in ciphertext.chunks(chunk_size) {
             plaintext_chunks.push(decrypt_stream.process(chunk));
@@ -447,7 +449,8 @@ mod tests {
         // Corrupt the tag
         tag[0] ^= 0xff;
 
-        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        let mut decrypt_stream =
+            quasor.create_decrypt_stream(&nonce, ad, &tag, plaintext.len() as u64);
         decrypt_stream.process(&ciphertext);
         let result = decrypt_stream.finalize();
         assert!(matches!(result, Err(quasor::Error::InvalidTag)));
@@ -470,7 +473,7 @@ mod tests {
             ciphertext[0] ^= 0x01;
         }
 
-        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag);
+        let mut decrypt_stream = quasor.create_decrypt_stream(&nonce, ad, &tag, msg.len() as u64);
         decrypt_stream.process(&ciphertext);
         let result = decrypt_stream.finalize();
         assert!(matches!(result, Err(quasor::Error::InvalidTag)));

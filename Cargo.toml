@@ -1,8 +1,8 @@
 [workspace]
+resolver = "2"
 members = ["crates/quasor", "crates/quasor-repl", "fuzz"]
 
 [workspace.dependencies]
-tiny-keccak = { version = "2.0.2", features = ["shake"] }
 blake3 = { version = "1.5.1", features = ["rayon"] }
 argon2 = "0.5.3"
 rayon = "1.10.0"
@@ -10,8 +10,6 @@ zeroize = { version = "1.7.0", features = ["zeroize_derive"] }
 subtle = "2.5.0"
 hex = "0.4"
 quasor = { path = "crates/quasor", version = "6.1.0" }
-
-[workspace.dev-dependencies]
 criterion = "0.6.0"
 rand = { version = "0.9.1", features = ["std"] }
 proptest = "1.7.0"
